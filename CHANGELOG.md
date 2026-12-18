@@ -2,6 +2,11 @@
 
 The middle number goes up when an app may have to change its code, the last one when it does not.
 
+## 0.3.0
+
+- Icon outlines adapt: light or dark, whichever stands out against what is behind the icon and between its parts. They are
+  also sharper. In theme files, `icon_light` and `icon_dark` replace `icon_line` and `icon_edge`.
+
 ## 0.2.0
 
 - Automatic placement: `IM_BELOW` and `IM_RIGHT` instead of x and y, `IM_FILL` and `IM_FIT` for sizes, `im_gap`, and

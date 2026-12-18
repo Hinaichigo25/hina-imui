@@ -16,9 +16,10 @@ Inside the demo: **Theme colors** edits the colors live, and File > Save theme w
 with its comments kept. File > Save layout does the same for window positions.
 
 Icons use a small part of SVG: `path`, `rect`, `circle`, `line`, with `fill`, `stroke` and `stroke-width`.
-A `currentColor` stroke on a filled shape becomes a shade of the shape's own color, blended toward the theme's `icon_line`
-(white in dark, near-black in tan) by `icon_shade` percent. On a line without a fill it is the theme's text color. Colored
-lines get an outline of their own where the theme sets `icon_edge` (tan does, so they stand out on pale buttons).
+With `stroke="currentColor"` on the `<svg>`, the outlines adapt. Each is a shade of the shape's own color, blended by
+`icon_shade` percent toward the theme's `icon_light` or `icon_dark`, whichever has more contrast: around the icon with what
+is behind it (so it changes on a pressed button), and between two shapes with the shapes themselves. Colored lines get an
+outline too. A line without a color of its own, such as the clock's hands, is a shade of the shape it is drawn on.
 Transforms, groups with their own colors, gradients and text are ignored, so flatten those before saving.
 
 ## The look

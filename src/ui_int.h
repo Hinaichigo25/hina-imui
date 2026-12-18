@@ -86,8 +86,9 @@ struct ui_panel {
     float lines[LINES_MAX];    /* height of each line of placed widgets, as of the last pass */
 };
 
-typedef struct icon_shape { ID2D1PathGeometry *g; bool fill, stroke, fill_cur, stroke_cur; ui_rgb fc, sc; float sw; } icon_shape;
-typedef struct icon { char name[32]; icon_shape sh[24]; int n; float vb[4]; } icon;
+/* g: the shape. inner, outer: its outline, split into the part against other shapes and the part around the whole icon */
+typedef struct icon_shape { ID2D1PathGeometry *g, *inner, *outer; bool fill, stroke, fill_cur, stroke_cur; ui_rgb fc, sc; float sw; } icon_shape;
+typedef struct icon { char name[32]; icon_shape sh[24]; int n; float vb[4], line; } icon;
 #define PATH_CAP (MAX_PATH * 4) /* UTF-8 bytes */
 typedef struct watched { char path[PATH_CAP]; FILETIME t; } watched;
 bool ui_wide(const char *utf8, WCHAR *out, int cap); /* false when it does not fit */
@@ -127,6 +128,7 @@ struct ui {
     struct im im;
     ui_theme th;
     char icon_dir[PATH_CAP];
+    ui_rgb behind;             /* the color under the icon being drawn */
     float w, h, scale;         /* logical size, device pixels per logical pixel */
     float base_w, base_h, min_w, min_h;
     ui_panel *panels[48];      /* back to front */
@@ -197,6 +199,7 @@ void ui_background_draw(ui *u);
 IDWriteTextLayout *ui_layout(ui *u, const WCHAR *s, int n, float w); /* device px */
 float ui_px(const ui *u, float v);
 void ui_brush(ui *u, ui_rgb c);
+ui_rgb ui_outline_of(const ui *u, ui_rgb c, ui_rgb against); /* a lighter or darker shade of c, whichever stands out more */
 /* im.c */
 void ui_jobs_end(ui *u);                     /* stops and waits for every job */
 void ui_jobs_free(ui *u);

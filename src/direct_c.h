@@ -138,6 +138,10 @@ CALLV(d2_AddLine, 10, (ID2D1GeometrySink *self, D2D1_POINT_2F to), (self, to))
 CALLV(d2_AddBezier, 11, (ID2D1GeometrySink *self, const D2D1_BEZIER_SEGMENT *s), (self, s))
 CALLV(d2_AddQuadraticBezier, 12, (ID2D1GeometrySink *self, const D2D1_QUADRATIC_BEZIER_SEGMENT *s), (self, s))
 CALLV(d2_AddArc, 14, (ID2D1GeometrySink *self, const D2D1_ARC_SEGMENT *s), (self, s))
+CALL(HRESULT, d2_CombineWithGeometry, 11, (ID2D1Geometry *self, ID2D1Geometry *other, D2D1_COMBINE_MODE how,
+      const D2D1_MATRIX_3X2_F *move, FLOAT error, ID2D1SimplifiedGeometrySink *out), (self, other, how, move, error, out))
+CALL(HRESULT, d2_Widen, 16, (ID2D1Geometry *self, FLOAT width, ID2D1StrokeStyle *style, const D2D1_MATRIX_3X2_F *move,
+      FLOAT error, ID2D1SimplifiedGeometrySink *out), (self, width, style, move, error, out))
 #undef CALL
 #undef CALLV
 

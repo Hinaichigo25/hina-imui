@@ -52,7 +52,12 @@ bool ui_gfx_init(ui *u, const char *font_dir) {
 
 void ui_icons_free(ui *u) {
     for (int i = 0; i < u->nicons; i++) {
-        for (int k = 0; k < u->icons[i]->n; k++) RELEASE(u->icons[i]->sh[k].g);
+        for (int k = 0; k < u->icons[i]->n; k++) {
+            icon_shape *s = &u->icons[i]->sh[k];
+            RELEASE(s->g);
+            RELEASE(s->inner);
+            RELEASE(s->outer);
+        }
         free(u->icons[i]);
     }
     u->nicons = 0;
@@ -321,6 +326,55 @@ static bool tag_is(const char *p, const char *name) {
     size_t n = strlen(name);
     return !strncmp(p + 1, name, n) && (space(p[n + 1]) || p[n + 1] == '/' || p[n + 1] == '>');
 }
+/* a widened by width, or with b: a and b combined. NULL when it fails, and then that part is not drawn. */
+static ID2D1PathGeometry *shape_of(ui *u, ID2D1PathGeometry *a, float width, ID2D1PathGeometry *b, D2D1_COMBINE_MODE how) {
+    ID2D1PathGeometry *g = NULL;
+    ID2D1GeometrySink *k = NULL;
+    if (!a || (!b && width <= 0) || FAILED(d2_CreatePathGeometry(u->d2d, &g))) return NULL;
+    bool ok = SUCCEEDED(d2_Open(g, &k));
+    if (ok) {
+        ID2D1Geometry *from = (ID2D1Geometry *)a;
+        ID2D1SimplifiedGeometrySink *to = (ID2D1SimplifiedGeometrySink *)k;
+        ok = SUCCEEDED(b ? d2_CombineWithGeometry(from, (ID2D1Geometry *)b, how, NULL, 0.02f, to) : d2_Widen(from, width, NULL, NULL, 0.02f, to));
+        ok = SUCCEEDED(d2_Close(k)) && ok;
+    }
+    RELEASE(k);
+    if (!ok) RELEASE(g);
+    return g;
+}
+static bool outlined(const icon_shape *s) { return s->fill && s->stroke && s->stroke_cur; }
+/* Splits the outlines, so the part around the icon can suit what is behind it and the rest the shapes themselves. */
+static void split_outlines(ui *u, icon *ic, const icon_shape *root) {
+    ID2D1PathGeometry *all = NULL;
+    for (int i = 0; i < ic->n; i++) {
+        icon_shape *s = &ic->sh[i];
+        if (!s->fill && !s->stroke_cur && root->stroke && root->stroke_cur) { /* a bare colored line becomes a shape with an outline */
+            ID2D1PathGeometry *wide = shape_of(u, s->g, s->sw + root->sw, NULL, 0);
+            ID2D1PathGeometry *g = shape_of(u, wide, 0, wide, D2D1_COMBINE_MODE_UNION); /* with itself: no edges inside where it overlaps */
+            RELEASE(wide);
+            if (g) {
+                RELEASE(s->g);
+                s->g = g, s->fc = s->sc, s->fill = s->stroke_cur = true, s->sw = root->sw;
+            }
+        }
+        if (!outlined(s)) continue;
+        ID2D1PathGeometry *sum = shape_of(u, s->g, 0, all ? all : s->g, D2D1_COMBINE_MODE_UNION);
+        if (sum) {
+            RELEASE(all);
+            all = sum;
+        }
+    }
+    for (int i = 0; i < ic->n; i++) {
+        icon_shape *s = &ic->sh[i];
+        if (!outlined(s)) continue;
+        ID2D1PathGeometry *line = shape_of(u, s->g, s->sw, NULL, 0), *around = shape_of(u, all, s->sw, NULL, 0);
+        s->outer = shape_of(u, line, 0, around, D2D1_COMBINE_MODE_INTERSECT);
+        s->inner = shape_of(u, line, 0, around, D2D1_COMBINE_MODE_EXCLUDE);
+        RELEASE(line);
+        RELEASE(around);
+    }
+    RELEASE(all);
+}
 static icon *load_icon(ui *u, const char *name) {
     icon *ic = calloc(1, sizeof *ic);
     if (!ic) return NULL;
@@ -372,7 +426,32 @@ static icon *load_icon(ui *u, const char *name) {
         p = e;
     }
     free(s);
+    ic->line = root.sw;
+    split_outlines(u, ic, &root);
     return ic;
+}
+static float luminance(ui_rgb c) { /* how bright a color looks, 0 to 1 */
+    float k[3];
+    for (int i = 0; i < 3; i++) {
+        float x = (float)(c >> (16 - 8 * i) & 255) / 255;
+        k[i] = x <= 0.04045f ? x / 12.92f : powf((x + 0.055f) / 1.055f, 2.4f);
+    }
+    return 0.2126f * k[0] + 0.7152f * k[1] + 0.0722f * k[2];
+}
+static float contrast(ui_rgb a, ui_rgb b) {
+    float x = luminance(a) + 0.05f, y = luminance(b) + 0.05f;
+    return x > y ? x / y : y / x;
+}
+/* An outline for color c: a lighter or a darker shade of it, whichever stands out more against the other color. */
+ui_rgb ui_outline_of(const ui *u, ui_rgb c, ui_rgb against) {
+    float t = u->th.icon_shade / 100;
+    ui_rgb light = ui_mix(c, u->th.c[UI_icon_light], t), dark = ui_mix(c, u->th.c[UI_icon_dark], t);
+    return contrast(light, against) > contrast(dark, against) ? light : dark;
+}
+static void fill_shape(ui *u, ID2D1PathGeometry *g, ui_rgb c) {
+    if (!g) return;
+    ui_brush(u, c);
+    d2_FillGeometry(u->rt, (ID2D1Geometry *)g, (ID2D1Brush *)u->br, NULL);
 }
 void ui_icon(ui *u, const char *name, ui_rect r) {
     icon *ic = NULL;
@@ -387,24 +466,23 @@ void ui_icon(ui *u, const char *name, ui_rect r) {
     D2D1_MATRIX_3X2_F m = {0}, id = {0};
     id._11 = id._22 = 1;
     m._11 = sx, m._22 = sy, m._31 = d.left - ic->vb[0] * sx, m._32 = d.top - ic->vb[1] * sy;
+    /* at whole sizes, half a pixel over puts a thin outline on one row of pixels, not across two */
+    if (fabsf(sx - roundf(sx)) < 0.01f && (int)roundf(ic->line * sx) % 2) m._31 += 0.5f, m._32 += 0.5f;
     d2_SetTransform(u->rt, &m);
+    ui_rgb text = u->th.c[UI_text], under = u->behind;
     for (int i = 0; i < ic->n; i++) {
         icon_shape *s = &ic->sh[i];
-        if (s->fill) {
-            ui_brush(u, s->fill_cur ? u->th.c[UI_text] : s->fc);
-            d2_FillGeometry(u->rt, (ID2D1Geometry *)s->g, (ID2D1Brush *)u->br, NULL);
-        }
-        float shade = u->th.icon_shade / 100;
-        if (s->stroke && !s->fill && !s->stroke_cur && u->th.icon_edge > 0) { /* a wider line underneath outlines a bare one */
-            ui_brush(u, ui_mix(s->sc, u->th.c[UI_icon_line], shade));
-            d2_DrawGeometry(u->rt, (ID2D1Geometry *)s->g, (ID2D1Brush *)u->br, s->sw + u->th.icon_edge, NULL);
-        }
-        if (s->stroke) {
-            /* currentColor on a filled shape: a shade of its own color. On a bare line: the text color. */
-            ui_rgb fill = s->fill_cur ? u->th.c[UI_text] : s->fc, text = u->th.c[UI_text];
-            ui_brush(u, !s->stroke_cur ? s->sc : s->fill ? ui_mix(fill, u->th.c[UI_icon_line], shade) : text);
+        ui_rgb c = s->fill_cur ? text : s->fc;
+        if (s->fill) fill_shape(u, s->g, c), under = c;
+        if (outlined(s)) fill_shape(u, s->inner, ui_outline_of(u, c, c));
+        else if (s->stroke) { /* a line in currentColor is a detail on the shape before it, such as the clock's hands */
+            ui_brush(u, !s->stroke_cur ? s->sc : ui_outline_of(u, under, under));
             d2_DrawGeometry(u->rt, (ID2D1Geometry *)s->g, (ID2D1Brush *)u->br, s->sw, NULL);
         }
+    }
+    for (int i = 0; i < ic->n; i++) {
+        ui_rgb c = ic->sh[i].fill_cur ? text : ic->sh[i].fc;
+        fill_shape(u, ic->sh[i].outer, ui_outline_of(u, c, u->behind));
     }
     d2_SetTransform(u->rt, &id);
 }
@@ -509,7 +587,7 @@ static void arrow(ui *u, ui_rect r, int dir, ui_rgb c) { /* stacked bars: sharp 
     }
 }
 static void face(ui *u, ui_rect r, bool hot, bool down, bool enabled) {
-    ui_fill(u, r, C(u, down ? UI_active : hot && enabled ? UI_hover : UI_window));
+    ui_fill(u, r, u->behind = C(u, down ? UI_active : hot && enabled ? UI_hover : UI_window));
     ui_frame(u, r, C(u, enabled ? UI_edge : UI_outline));
 }
 
@@ -537,8 +615,8 @@ static void draw_list(ui *u, ui_w *w, ui_rect r) {
     for (int row = first; row < w->rows; row++) {
         ui_rect q = {b.x, b.y + (float)(row * (double)rh - w->scroll), b.w, rh};
         if (q.y >= b.y + b.h) break;
-        if (row == sel) ui_fill(u, q, C(u, UI_select));
-        else if (row == over) ui_fill(u, q, C(u, UI_hover));
+        u->behind = C(u, row == sel ? UI_select : row == over ? UI_hover : UI_field);
+        if (row == sel || row == over) ui_fill(u, q, u->behind);
         float x = b.x;
         if (w->nodes) {
             int n = w->map[row];
@@ -711,7 +789,7 @@ static void draw_rating(ui *u, ui_w *w, ui_rect r, bool hot) {
         bool on = v == (int)w->val;
         float s = 10 + 4 * (float)size;
         face(u, q, hot && ui_in(q, u->mx, u->my), false, w->enabled);
-        if (on) ui_fill(u, inset(q, u->th.line), C(u, UI_select));
+        if (on) ui_fill(u, inset(q, u->th.line), u->behind = C(u, UI_select));
         if (v) ui_icon(u, v < 0 ? "broken" : "heart", (ui_rect){q.x + (30 - s) / 2, q.y + (r.h - s) / 2, s, s});
         else ui_fill(u, (ui_rect){q.x + 11, floorf(q.y + r.h / 2) - 1, 8, 2}, C(u, on ? UI_select_text : UI_text_dim));
     }
@@ -737,7 +815,7 @@ static void draw_tabs(ui *u, ui_w *w, bool hot) {
         bool on = i == (int)w->val, over = hot && ui_in(q[i], u->mx, u->my);
         ui_rect b = q[i];
         if (!on) b.y += 2, b.h -= 2;
-        ui_fill(u, b, C(u, on ? UI_title : over ? UI_hover : UI_window));
+        ui_fill(u, b, u->behind = C(u, on ? UI_title : over ? UI_hover : UI_window));
         ui_frame(u, b, C(u, on ? UI_edge : UI_outline));
         /* the open tab runs into the page below */
         ui_fill(u, (ui_rect){b.x + (on ? l : 0), b.y + b.h - l, b.w - (on ? 2 * l : 0), l}, C(u, on ? UI_title : UI_edge));
@@ -752,6 +830,7 @@ static void draw_widget(ui *u, ui_w *w) {
     bool hot = u->hot == w && w->enabled && (!u->capture || u->capture == w), held = u->capture == w && hot;
     ui_rgb tc = C(u, w->enabled ? UI_text : UI_text_dim);
     if (!w->enabled) u->alpha = 0.45f;
+    u->behind = C(u, UI_window);
     switch (w->type) {
     case W_LABEL: ui_text(u, r, w->text, C(u, w->color), UI_LEFT); break;
     case W_ICON: case W_TOGGLE: {
@@ -942,7 +1021,8 @@ static void draw_popup(ui *u) {
             draw_slider(u, (ui_rect){q.x + tw + 4, q.y + 1, q.w - tw - 16, h - 2}, NULL, 0, (*m->num - m->lo) / (m->hi - m->lo), hot);
             continue;
         }
-        if (hot) ui_fill(u, q, C(u, UI_select));
+        u->behind = C(u, hot ? UI_select : UI_window);
+        if (hot) ui_fill(u, q, u->behind);
         float x = q.x + 8;
         if (m && m->box) {
             tick_box(u, (ui_rect){x, q.y + (h - 14) / 2, 14, 14}, m->on);

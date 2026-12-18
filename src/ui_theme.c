@@ -17,7 +17,7 @@ static const char *const text_modes[] = {"auto", "sharp", "smooth"};
 void ui_theme_default(ui_theme *t) {
     static const ui_rgb c[UI_COLOR_COUNT] = {0x07020d, 0x281339, 0x07020d, 0x432060, 0x7839ac, 0xb48ce0, 0xdcd6e8,
                                              0xb3a4c7, 0xfbde2d, 0xff1493, 0x07020d, 0x1c54d4, 0xffffff, 0x432060,
-                                             0x61ce3c, 0x0f2412, 0xafd8af, 0xdcd6e8, 0xb48ce0, 0x7839ac, 0x1fe04a, 0xffffff,
+                                             0x61ce3c, 0x0f2412, 0xafd8af, 0xdcd6e8, 0xb48ce0, 0x7839ac, 0x1fe04a, 0xffffff, 0x07020d,
                                              0xff1f3d, 0xff8a00, 0xffe600, 0x1fe04a, 0x00d0ff, 0x2f5bff, 0xb026ff};
     memset(t, 0, sizeof *t);
     memcpy(t->c, c, sizeof c);

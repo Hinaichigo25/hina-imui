@@ -78,10 +78,18 @@ static void touch(const char *path, int seconds) {
 }
 
 CTEST_SUITE("theme files") {
+    CTEST("the built-in theme has the dark theme's colors") {
+        ui_theme a, b;
+        ui_theme_default(&a);
+        memset(&b, 0, sizeof b);
+        ui_theme_parse(&b, slurp(THEME));
+        for (int i = 0; i < UI_COLOR_COUNT; i++) CHECK_EQ_INT(a.c[i], b.c[i]);
+        CHECK(a.icon_shade == b.icon_shade);
+    }
     CTEST("every key in the dark theme is understood") {
         ui_theme t;
         ui_theme_default(&t);
-        CHECK_EQ_INT(ui_theme_parse(&t, slurp(THEME)), UI_COLOR_COUNT + 13 + 3);
+        CHECK_EQ_INT(ui_theme_parse(&t, slurp(THEME)), UI_COLOR_COUNT + 12 + 3);
         CHECK_EQ_INT((int)t.c[UI_window], 0x281339);
         CHECK_EQ_INT((int)t.font_size, 18);
     }
@@ -700,7 +708,37 @@ FRAME(f_draw) {
     im_progress(u, 10, 60, 200, 0.6);
     im_slider(u, 10, 90, 200, &T.a, 0, 1, NULL);
 }
+FRAME(f_icons) {
+    UNUSED;
+    if (!im_panel(u, "p", "P", 400, 200, 0, 0)) return;
+    im_icon_button(u, 10, 10, "stop", "");
+    im_icon_button(u, 50, 10, "palette", "");
+    im_icon_button(u, 90, 10, "volume", "");
+}
 CTEST_SUITE("drawing") {
+    CTEST("icon outlines suit what they are seen against") {
+        ui *u = ui_create(IMUI_FILES "/fonts", IMUI_FILES "/icons");
+        CHECK(u != NULL);
+        if (!u) return;
+        ui_theme *t = ui_get_theme(u);
+        t->icon_shade = 100;
+        ui_rgb light = t->c[UI_icon_light], dark = t->c[UI_icon_dark], yellow = 0xfbde2d;
+        CHECK(light != dark);
+        CHECK(ui_outline_of(u, yellow, 0x281339) == light); /* around a yellow icon on a purple button */
+        CHECK(ui_outline_of(u, yellow, 0xff1493) == dark);  /* the button is pressed */
+        CHECK(ui_outline_of(u, yellow, 0xe2e0da) == dark);  /* the tan theme */
+        CHECK(ui_outline_of(u, yellow, yellow) == dark);    /* between two parts of it */
+        CHECK(ui_outline_of(u, 0x101040, 0x101040) == light);
+        im_start(u, f_icons, NULL);
+        CHECK(ui_shot(u, TMP("icons.png"), 900, 600, 1));
+        CHECK_EQ_INT(u->nicons, 3);
+        for (int i = 0; i < u->nicons; i++)
+            for (int k = 0; k < u->icons[i]->n; k++) { /* the speaker's waves are bare lines in the file */
+                const icon_shape *s = &u->icons[i]->sh[k];
+                CHECK(s->fill && s->inner && s->outer);
+            }
+        ui_destroy(u);
+    }
     CTEST("odd icons and every background draw at several scales") {
         static const char *const bad[] = {"", "<svg", "<svg><path d=\"M0 0L\"/></svg>", "<svg><path d=\"zzz\"/><path d=\"L5 5 q\"/><circle r=\"0\"/></svg>",
                                           "<svg viewBox=\"0 0 0 0\"><path style=\"fill:#f00;stroke:none\" d=\"M1 1a5 5 0 015 5c1 1 2 2 3 3s1 1 2 2z\"/></svg>"};
