@@ -81,6 +81,45 @@ static void go_full(ui *u, HWND h, bool on) {
         if (zoomed) u->normal_w = w, u->normal_h = t;
     }
 }
+static bool place_now(const ui *u, ui_place *p) {
+    WINDOWPLACEMENT n = {.length = sizeof n};
+    if (u->full_now) n = u->before;
+    else if (!GetWindowPlacement(u->hwnd, &n)) return false;
+    const RECT *r = &n.rcNormalPosition;
+    *p = (ui_place){r->left, r->top, (float)(r->right - r->left) / u->scale, (float)(r->bottom - r->top) / u->scale, ui_is_maximized(u)};
+    return true;
+}
+bool ui_get_place(const ui *u, ui_place *p) {
+    if (!u->placing && u->hwnd && IsWindow(u->hwnd)) return place_now(u, p);
+    if (u->place.w > 0) *p = u->place;
+    return u->place.w > 0;
+}
+void ui_set_place(ui *u, const ui_place *p) {
+    if (!(p->w > 0 && p->h > 0)) return; /* nothing was saved yet */
+    u->place = *p, u->placing = true, u->resize = false;
+    u->place.w = fminf(fmaxf(p->w, u->min_w), 16384), u->place.h = fminf(fmaxf(p->h, u->min_h), 16384);
+    u->normal_w = u->place.w, u->normal_h = u->place.h;
+    if (!u->hwnd) ui_resize(u, u->normal_w, u->normal_h);
+}
+static void put_place(ui *u, HWND h) {
+    const ui_place p = u->place;
+    bool shown = IsWindowVisible(h);
+    float scale;
+    u->placing = false;
+    do { /* again if that brought it to a monitor with another scaling */
+        WINDOWPLACEMENT n = {.length = sizeof n};
+        if (!GetWindowPlacement(h, &n)) return;
+        scale = u->scale;
+        int w = (int)(p.w * scale + 0.5f), t = (int)(p.h * scale + 0.5f);
+        RECT *r = &n.rcNormalPosition, bar = {p.x + 40, p.y, p.x + w - 40, p.y + 30}; /* enough of the title to take hold of */
+        if (MonitorFromRect(&bar, MONITOR_DEFAULTTONULL)) r->left = p.x, r->top = p.y;
+        r->right = r->left + w, r->bottom = r->top + t;
+        n.flags = 0, n.showCmd = !shown ? SW_HIDE : p.maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+        SetWindowPlacement(h, &n);
+    } while (u->scale != scale && !(shown && p.maximized));
+    u->normal_w = p.w, u->normal_h = p.h;
+    u->start_max = !shown && p.maximized;
+}
 /* What the app asked for during its frame function happens here, after it: these calls send the window messages of their own. */
 static void ime_follow(ui *u);
 static void follow_app(ui *u) {
@@ -93,6 +132,7 @@ static void follow_app(ui *u) {
         u->retitle = false;
     }
     if (u->im.drops && !u->accepts) DragAcceptFiles(h, TRUE), u->accepts = true;
+    if (u->placing && !u->full_now && !IsIconic(h)) put_place(u, h);
     if (u->full != u->full_now) go_full(u, h, u->full);
     if (u->resize && !u->full_now && !IsZoomed(h) && !IsIconic(h)) {
         u->resize = false;
@@ -246,9 +286,10 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_MOUSELEAVE:
-        if (!u->capture && !u->drag) ui_mouse_move(u, -1000, -1000);
+        if (!u->capture && !u->drag && !u->panning) ui_mouse_move(u, -1000, -1000);
         return 0;
     case WM_LBUTTONDOWN: {
+        if (u->panning) return 0; /* the left button waits for the other one */
         DWORD now = (DWORD)GetMessageTime();
         bool close_by = abs(GET_X_LPARAM(lp) - at.x) <= GetSystemMetrics(SM_CXDOUBLECLK) && abs(GET_Y_LPARAM(lp) - at.y) <= GetSystemMetrics(SM_CYDOUBLECLK);
         clicks = close_by && now - last <= GetDoubleClickTime() ? clicks % 3 + 1 : 1;
@@ -260,6 +301,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_LBUTTONUP:
+        if (u->panning) return 0;
         ui_set_mods(u, mods());
         ui_mouse_up(u, x, y);
         show_cursor(u);
@@ -270,16 +312,29 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         case UI_CLOSE: PostMessageW(h, WM_CLOSE, 0, 0); break;
         }
         return 0;
-    case WM_RBUTTONUP:
-        ui_mouse_right(u, x, y);
+    case WM_RBUTTONDOWN: case WM_MBUTTONDOWN:
+        ui_set_mods(u, mods());
+        if (m == WM_MBUTTONDOWN) ui_mouse_middle(u, x, y);
+        if (u->panning) return 0; /* the other one is down already */
+        ui_pan_start(u, x, y, m == WM_MBUTTONDOWN);
+        if (u->panning) SetCapture(h);
+        return 0;
+    case WM_RBUTTONUP: case WM_MBUTTONUP: {
+        bool was = u->panning, moved;
+        ui_set_mods(u, mods());
+        moved = ui_pan_end(u, x, y, m == WM_MBUTTONUP);
+        if (was && !u->panning) ReleaseCapture();
+        if (m == WM_RBUTTONUP && !moved && !u->panning) ui_mouse_right(u, x, y);
+        show_cursor(u);
         ime_follow(u);
         return 0;
-    case WM_MBUTTONDOWN:
-        ui_set_mods(u, mods());
-        ui_mouse_middle(u, x, y);
+    }
+    case WM_CLOSE:
+        if (ui_close(u)) break;
+        if (!u->quit && IsIconic(h)) ShowWindow(h, SW_RESTORE); /* closed from the taskbar: show what the app asks */
         return 0;
     case WM_CAPTURECHANGED:
-        if ((HWND)lp != h) u->capture = NULL, u->press = 0, u->pop_drag = -1, ui_drag_end(u);
+        if ((HWND)lp != h) u->capture = u->pan = NULL, u->panning = u->pan_moved = false, u->hover_t = 0, u->press = 0, u->pop_drag = -1, ui_drag_end(u);
         return 0;
     case WM_MOUSEWHEEL: {
         POINT c = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}; /* of the screen, unlike the other mouse messages */
@@ -322,7 +377,10 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         tick_now(u);
         if (u->dirty && GetTickCount64() - drawn > 30) InvalidateRect(h, NULL, FALSE);
         return 0;
-    case WM_DESTROY: PostQuitMessage(0); return 0;
+    case WM_DESTROY:
+        if (!u->placing) place_now(u, &u->place);
+        PostQuitMessage(0);
+        return 0;
     }
     return DefWindowProcW(h, m, wp, lp);
 }
@@ -355,7 +413,7 @@ static bool open_window(ui *u) {
     SetWindowLongPtrW(u->hwnd, GWLP_USERDATA, (LONG_PTR)u);
     SetWindowPos(u->hwnd, NULL, 0, 0, (int)(u->normal_w * u->scale + 0.5f), (int)(u->normal_h * u->scale + 0.5f),
                  SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-    u->full_now = u->resize = u->accepts = false, u->retitle = true;
+    u->quit = u->full_now = u->resize = u->accepts = false, u->retitle = true;
     fit(u, u->hwnd);
     return true;
 }
@@ -372,7 +430,9 @@ int ui_run(ui *u) {
     if (!open_window(u)) return 1;
     ime_follow(u);
     follow_app(u);
-    ShowWindow(u->hwnd, SW_SHOWDEFAULT);
+    if (u->start_max && u->full_now) u->before.showCmd = SW_SHOWMAXIMIZED; /* for when fullscreen ends */
+    ShowWindow(u->hwnd, u->start_max && !u->full_now ? SW_SHOWMAXIMIZED : SW_SHOWDEFAULT);
+    u->start_max = false;
     SetTimer(u->hwnd, 1, 50, NULL);
     MSG m = {0};
     while (m.message != WM_QUIT) {

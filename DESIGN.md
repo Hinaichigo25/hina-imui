@@ -24,12 +24,22 @@ Transforms, groups with their own colors, gradients and text are ignored, so fla
 
 ## The look
 
+**Icons are the focus.** This is the main rule of the look, for the library and for every app that uses it:
+
+- A button is an icon. Its name, and its shortcut, are in the hover text.
+- If no icon fits, draw one (a small SVG file), rather than writing a word. One icon means one thing in the whole app.
+- No label beside a button that only repeats its name.
+- Text inside a button (`im_button_text`) is an extra, for the rare button whose icon cannot say it all, such as how many files
+  it changes. The icon stays in it. There is no button with only text.
+
+The rest:
+
 - Black background, dark purple windows, thin outlines, square corners. Color comes from icons, the small square in
   each title, and the pink active window.
 - Two kinds of title bar: with collapse and close buttons, and static.
 - The app draws its own title bar, border and window buttons, in the same style as the windows inside it. Nothing of the
   Windows frame shows. Moving, edge resizing and Win+arrow keys still work, because the OS window keeps its normal style.
-- Buttons are always icons, with a name on hover. There is no text button. Words are for checkboxes, lists and menus.
+- Words are for checkboxes, lists and menus.
 - One rainbow everywhere, violet for quiet to red for loud: slider tracks, the player's bars, Rainbow stars. Its seven
   colors are in the theme file. Sliders and progress bars show it in solid blocks, `rainbow_steps` of them. A slider is
   one piece: its own track fills up. Color sliders show the colors they give, so those stay smooth.
@@ -113,6 +123,6 @@ bin\imui_demo.exe --bench
 
 - One font size for a whole app, and only the two fonts that come with it.
 - No screen-reader support. It would have to be written (UI Automation).
-- Text boxes are one line. No column resizing, multi-select, dialogs, or file drag and drop.
+- Text boxes are one line. No column resizing, and panels do not scroll: a list that draws its own cells often does instead.
 - Windows only.
 - Mixed-scale monitors and typing with a real Japanese IME still need a check by hand.

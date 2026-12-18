@@ -13,7 +13,8 @@
 
 typedef struct app {
     int plays, tool, model, stars, tab, tag, row, folder, column, color;
-    bool loop, autosave, waveform, descending, renaming;
+    bool loop, autosave, waveform, descending, renaming, unsaved, asking, selected[5], loved[5];
+    int count;
     double volume, shortest, longest, bass, results, hue, done, level, position;
     char search[64], name[64], new_name[64];
     ui_picture *photo;
@@ -23,6 +24,10 @@ typedef struct app {
 
 static void play(app *a) { a->plays++; }
 static void save(app *a) { a->plays = 0; }
+static void count_selected(app *a) {
+    a->count = 0;
+    for (int i = 0; i < 5; i++) a->count += a->selected[i];
+}
 static void open_file(app *a, const char *path) { snprintf(a->search, sizeof a->search, "%s", path); }
 
 /* ---- buttons and choices ---- */
@@ -97,6 +102,10 @@ static void label(ui *u, app *a) {
     im_label(u, IM_BELOW, IM_FILL, UI_text_dim, "A hint, less bright");
     im_label(u, IM_BELOW, IM_FILL, UI_text_key, "The name of a setting");
 }
+static void text(ui *u, app *a) {
+    (void)a;
+    im_text(u, IM_BELOW, IM_FILL, UI_text, "This goes on in the next line, as often as it has to. The panel grows with it.");
+}
 static void textbox(ui *u, app *a) {
     im_textbox(u, IM_BELOW, IM_FILL, a->search, sizeof a->search, "Search sounds");
 }
@@ -128,6 +137,32 @@ static void list_sort(ui *u, app *a) {
     static const ui_column columns[] = {{"Name", 0, false}, {"Length", 70, true}};
     im_list(u, IM_BELOW, IM_FILL, 128, columns, 2, 5, sound_cell, a, &a->row);
     if (im_sort(u, &a->column, &a->descending)) { /* sort your data here */ }
+}
+static void multi(ui *u, app *a) {
+    static const ui_column columns[] = {{"Name", 0, false}, {"Length", 70, true}};
+    im_list(u, IM_BELOW, IM_FILL, 128, columns, 2, 5, sound_cell, a, &a->row);
+    if (im_multi(u, a->selected)) count_selected(a);
+    im_label(u, IM_BELOW, IM_FILL, UI_text_dim, "%d selected", a->count);
+}
+static void draw_sound(ui *u, ui_rect r, int row, int column, int state, void *data) {
+    app *a = data;
+    bool on = state & UI_SELECTED;
+    ui_rgb color = ui_rgb_of(u, on ? UI_select_text : UI_text), dim = ui_rgb_of(u, on ? UI_select_text : UI_text_dim);
+    if (column == 0) { /* the heart */
+        if (!a->loved[row]) ui_opacity(u, 0.3f);
+        ui_icon(u, "heart", (ui_rect){r.x + 6, r.y + 12, 20, 20});
+        return;
+    }
+    ui_text(u, (ui_rect){r.x, r.y + 2, r.w - 8, 20}, sounds[row], color, UI_LEFT);
+    ui_text(u, (ui_rect){r.x, r.y + 20, r.w - 8, 20}, "Recorded at the station", dim, UI_LEFT);
+}
+static void draw_list(ui *u, app *a) {
+    static const ui_column columns[] = {{NULL, 32, false}, {NULL, 0, false}};
+    im_list(u, IM_BELOW, IM_FILL, 136, columns, 2, 5, NULL, a, &a->row);
+    im_rows(u, 44, draw_sound);
+    if (im_row(u) && im_column(u) == 0) a->loved[a->row] = !a->loved[a->row];
+    int row, column;
+    if (im_hover_cell(u, &row, &column)) im_tip(u, column == 0 ? "Love it" : sounds[row]);
 }
 static const ui_rgb colors[] = {0xff5a5a, 0xfbde2d, 0x61ce3c, 0x4c83ff};
 
@@ -166,6 +201,18 @@ static void menu(ui *u, app *a) {
     im_menu_slider(u, "Stars", &ui_get_theme(u)->brightness, 0, 100);
 }
 
+static void submenu(ui *u, app *a) {
+    im_menu(u, "File");
+    if (im_item(u, "Save\tCtrl+S", "save")) save(a);
+    im_disabled(u, a->plays == 0);
+    if (im_item(u, "Undo\tCtrl+Z", "undo")) a->plays--;
+    im_menu_line(u);
+    im_submenu(u, "Rate", "heart");
+    if (im_item(u, "Good", NULL)) a->stars = 3;
+    if (im_item(u, "Bad", NULL)) a->stars = -3;
+    im_submenu_end(u);
+}
+
 /* ---- where things go ---- */
 static void lines(ui *u, app *a) {
     im_label(u, IM_BELOW, 60, UI_text_key, "Volume");
@@ -185,6 +232,15 @@ static void disabled(ui *u, app *a) {
     im_disabled(u, a->plays == 0);
     if (im_icon_button(u, IM_BELOW, "undo", "Undo")) a->plays--;
     im_label(u, IM_RIGHT, IM_FILL, UI_text_dim, "Nothing to undo");
+}
+
+static void button_text(ui *u, app *a) {
+    im_button_text(u, "Play all 14");
+    if (im_icon_button(u, IM_BELOW, "play", "Plays every sound in the list")) play(a);
+}
+static void tip(ui *u, app *a) {
+    im_checkbox(u, IM_BELOW, IM_FIT, "Keep the originals", &a->autosave);
+    im_tip(u, "Moves the old files into a folder of their own, so you can go back. Needs twice the space.");
 }
 
 /* ---- drawing your own ---- */
@@ -235,6 +291,17 @@ static void dialog(ui *u, app *a) {
         bool ok = im_key(u, UI_KEY_ENTER, 0);
         ok |= im_icon_button(u, IM_BELOW, "save", "Rename (Enter)");
         if (ok) snprintf(a->name, sizeof a->name, "%s", a->new_name), a->renaming = false;
+    }
+}
+static void closing(ui *u, app *a) {
+    if (im_closing(u)) {
+        if (a->unsaved) a->asking = true;
+        else ui_quit(u);
+    }
+    if (im_dialog(u, "quit", "Quit", 240, 0, UI_MODAL, 0xff5a5a, &a->asking)) {
+        im_text(u, IM_BELOW, IM_FILL, UI_text, "Some changes are not saved yet. Quit anyway?");
+        if (im_icon_button(u, IM_BELOW, "trash", "Quit without saving")) ui_quit(u);
+        if (im_icon_button(u, IM_RIGHT, "save", "Save and quit")) save(a), ui_quit(u);
     }
 }
 static void placed(ui *u, app *a) {
@@ -288,6 +355,10 @@ static void open_menu(ui *u, ui_w *w) {
     ui_rect r = u->menus[0]->bar;
     ui_mouse_down(u, r.x + r.w / 2, r.y + r.h / 2, 1, 0), ui_mouse_up(u, r.x + r.w / 2, r.y + r.h / 2);
 }
+static void open_submenu(ui *u, ui_w *w) {
+    open_menu(u, w);
+    ui_key(u, UI_KEY_UP, 0), ui_key(u, UI_KEY_RIGHT, 0);
+}
 static const struct example {
     const char *name, *title;
     void (*draw)(ui *u, app *a);
@@ -311,19 +382,26 @@ static const struct example {
     {"progress", "Progress", progress, 0xfbde2d, NULL, 0},
     {"meter", "Meter", meter, 0xfbde2d, NULL, 0},
     {"label", "Label", label, 0x96cbfe, NULL, 0},
+    {"text", "Long text", text, 0x96cbfe, NULL, 0},
     {"textbox", "Text box", textbox, 0x96cbfe, press, 0},
     {"icons", "Icons", icon_names, 0x96cbfe, NULL, 0},
     {"list", "List", list, 0xff5a5a, NULL, 0},
     {"list_sort", "Sorted list", list_sort, 0xff5a5a, NULL, 0},
+    {"multi", "Several rows", multi, 0xff5a5a, NULL, 0},
+    {"draw_list", "Your own cells", draw_list, 0xff5a5a, NULL, 0},
     {"swatches", "Color squares", swatches, 0xff5a5a, NULL, 0},
     {"tree", "Tree", tree, 0xff5a5a, NULL, 0},
     {"popup", "Right-click menu", popup, 0xb48ce0, right_press, 0},
     {"menu", "Menu bar", menu, 0xb48ce0, open_menu, 0},
+    {"submenu", "Submenu", submenu, 0xb48ce0, open_submenu, 0},
     {"lines", "Lines", lines, 0x4c83ff, NULL, 0},
     {"exact", "Exact places", exact, 0x4c83ff, NULL, 0},
     {"disabled", "Disabled", disabled, 0x4c83ff, NULL, 0},
+    {"button_text", "Text in a button", button_text, 0x4c83ff, NULL, 0},
+    {"tip", "Hover text", tip, 0x4c83ff, point, 64},
     {"custom", "Custom", custom, 0xff1493, NULL, 0},
     {"dialog", "Dialog", dialog, 0x4c83ff, NULL, 100},
+    {"closing", "Closing", closing, 0x4c83ff, NULL, 110},
     {"placed", "Placed", placed, 0x4c83ff, NULL, 0},
     {"photo", "Picture", photo, 0xff1493, NULL, 0},
     {"canvas", "Canvas", canvas, 0xff1493, NULL, 0},
@@ -332,7 +410,7 @@ typedef struct shot { const struct example *e; app a; ui_w *last; } shot;
 
 static void frame(ui *u, double seconds, void *data) {
     shot *s = data;
-    if (s->e->draw == menu) { menu(u, &s->a); return; }
+    if (s->e->draw == menu || s->e->draw == submenu) { s->e->draw(u, &s->a); return; }
     if (s->e->draw == placed) { placed(u, &s->a); return; }
     slideshow(u, &s->a, seconds);
     if (!im_panel(u, s->e->name, s->e->title, 252, 0, 0, s->e->accent)) return;
@@ -349,6 +427,7 @@ int main(void) {
         shot s = {.e = &examples[i / 2], .a = {.loop = true, .autosave = true, .model = 1, .stars = 2, .tag = 2, .column = 1, .descending = true, .folder = 1,
                   .volume = 70, .shortest = 30, .longest = 180, .bass = 4, .results = 50, .hue = 200, .done = 0.6, .level = 0.7, .position = 0.4, .zoom = 4, .pan_x = 30}};
         s.a.renaming = s.e->draw == dialog, s.a.left = 5;
+        s.a.asking = s.e->draw == closing, s.a.selected[0] = s.a.selected[2] = s.a.selected[3] = s.a.loved[1] = true, count_selected(&s.a);
         strcpy(s.a.name, "Rain.wav");
         strcpy(s.a.new_name, s.a.name);
         if (s.e->draw != disabled) s.a.plays = 3;
@@ -359,12 +438,13 @@ int main(void) {
         ui_use_theme_file(u, file);
         ui_theme *t = ui_get_theme(u);
         t->gap = 12, t->background = UI_BG_PLAIN;
-        if (s.e->draw == menu || s.e->draw == placed) ui_set_title(u, "My app"), t->background = UI_BG_STARS;
+        bool bare = s.e->draw == menu || s.e->draw == submenu || s.e->draw == placed;
+        if (bare) ui_set_title(u, "My app"), t->background = UI_BG_STARS;
         u->base_w = 276, u->base_h = 400;
         ui_resize(u, 276, 400);
         im_start(u, frame, &s);
         ui_rect p = im_panel_where(u, s.e->name);
-        float h = s.e->draw == menu || s.e->draw == placed ? 130 : p.y + p.h + 12 + s.e->more;
+        float h = bare ? 130 : p.y + p.h + 12 + s.e->more;
         u->base_h = h;
         ui_resize(u, 276, h);
         ui_tick(u, 0), ui_frame_now(u);

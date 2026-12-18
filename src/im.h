@@ -51,6 +51,8 @@ void im_again_in(ui *u, double seconds);   /* or only after this long, for a sli
 #define IM_RIGHT (-1e6f), 1.0f
 #define IM_FILL 0.0f
 #define IM_FIT (-1e6f)
+/* IM_BELOW and IM_RIGHT are two numbers each, so `first ? IM_BELOW : IM_RIGHT` compiles but puts things in wrong places.
+ * Write two calls instead. */
 
 /* False while the panel is closed or collapsed: skip its widgets. */
 bool im_panel(ui *u, const char *id, const char *title, float w, float h, int flags, ui_rgb accent);
@@ -66,14 +68,19 @@ bool im_opened(ui *u); /* this dialog just opened: the moment for im_focus */
 
 /* ---- before a widget, for that one only ---- */
 void im_stick(ui *u, int flags); /* UI_GROW_X and so on */
-void im_disabled(ui *u, bool disabled);
+void im_disabled(ui *u, bool disabled); /* also before a menu item */
 void im_gap(ui *u, float extra); /* more room before it, for IM_BELOW and IM_RIGHT */
+/* Text beside the icon, inside an im_icon_button or im_toggle. An extra for the rare button whose icon cannot say it all,
+ * such as "Regenerate 14 files". Icons come first: look for a better one, or draw one, before adding words. */
+void im_button_text(ui *u, const char *text);
 
 /* ---- widgets. tip: hover text, or NULL ---- */
 #if defined(__GNUC__)
 __attribute__((format(gnu_printf, 6, 7)))
 #endif
 void im_label(ui *u, float x, float y, float w, ui_color color, const char *fmt, ...);
+/* Goes on in the next line where it has to, and after \n; its height follows. Any length, and % is nothing special. */
+void im_text(ui *u, float x, float y, float w, ui_color color, const char *text);
 void im_icon(ui *u, float x, float y, float size, const char *icon); /* icon: kept */
 bool im_icon_button(ui *u, float x, float y, const char *icon, const char *tip);
 bool im_toggle(ui *u, float x, float y, const char *icon, const char *tip, bool *on);
@@ -98,16 +105,21 @@ bool im_custom(ui *u, float x, float y, float w, float h, ui_draw_fn draw, void 
 /* A drawing that gets the whole mouse: a picture to zoom, a map, a place to paint. True when something happened. */
 typedef struct im_mouse {
     float x, y;            /* from the widget's top left corner */
+    /* how it is now, also when im_canvas returns false: so look at these outside of an if around it */
     bool over, held;       /* it is above the widget; the left button went down on it and still is */
+    bool panning;          /* it moves with the right or middle button down */
     /* what just happened, only in the call that returns true */
     bool pressed, released, double_click, middle;
+    bool right;            /* clicked with the right button; comes before its im_popup menu opens */
     float drag_x, drag_y;  /* moved this far while held */
+    float pan_x, pan_y;    /* moved this far with the right or middle button down: then that was no right click */
     float wheel;           /* notches, up is positive. Touchpads send small parts of one */
     int mods;              /* UI_SHIFT, UI_CTRL and UI_ALT */
 } im_mouse;
 bool im_canvas(ui *u, float x, float y, float w, float h, ui_draw_fn draw, void *ud, im_mouse *mouse);
 
-/* cell is asked only for rows in view. Set *row to IM_TOP after changing the contents: back to the top, first row selected. */
+/* cell is asked only for rows in view. Change your rows after the calls for a list, not before them: there the row of a click
+ * still counts in the rows the user saw. Set *row to IM_TOP after changing the contents: back to the top, first row selected. */
 #define IM_TOP (-1)
 bool im_list(ui *u, float x, float y, float w, float h, const ui_column *cols, int ncols, /* cols: kept */
              int rows, ui_cell_fn cell, void *ud, int *row);
@@ -116,9 +128,25 @@ bool im_tree(ui *u, float x, float y, float w, float h, const ui_node *nodes, in
 /* ---- after a widget, for that one ---- */
 bool im_sort(ui *u, int *column, bool *descending); /* list titles become clickable; -1 for unsorted. True: sort now */
 void im_swatches(ui *u, ui_swatch_fn fn);           /* color squares in a list */
+/* This list's own row height, 0 for the theme's, and its own cells: draw is called for those in view, instead of the
+ * im_list's cell, which may be NULL then. Draw with ui.h, anywhere in r; the rest is cut off. draw NULL: text as usual. */
+void im_rows(ui *u, float height, ui_draw_cell_fn draw);
+/* Several rows can be selected: one bool for each row, kept, yours to read and change. Ctrl and Shift with a click, Shift
+ * with the arrows, Ctrl+A. True when the user changed it. *row is the one clicked last. Call it right after im_list. */
+bool im_multi(ui *u, bool *selected);
+void im_show_row(ui *u, int row);                   /* scrolls there if it is out of view. Only when you want it, not in every frame */
+int im_first_row(ui *u);                            /* the first one in view */
+/* In the frame where this many rows came above those in view, or went (negative): they stay where they are on the screen.
+ * With 0 too: then a changed *row does not scroll. */
+void im_rows_added(ui *u, int count);
+bool im_hover_cell(ui *u, int *row, int *col);      /* the cell under the mouse, for im_tip */
+void im_tip(ui *u, const char *text);               /* hover text for any widget, in several lines if it is long, up to 2047 bytes. Copied */
 void im_popup(ui *u);                               /* the im_item calls that follow are its right-click menu */
 int im_row(ui *u);                                  /* what was just done to a row of a list: UI_ROW_CLICK, also on the one already selected... */
-void im_focus(ui *u, int bytes);                    /* the keyboard goes to it, once. Selects this much of a text box, -1 for all */
+int im_column(ui *u);                               /* with im_row: in which column, -1 for a key */
+void im_focus(ui *u, int bytes);                    /* the keyboard goes to it, once. Selects this much of a text box, -1 for all.
+                                                     * A list then leaves Space, Enter and so on to im_key, as after a click */
+void im_focus_none(ui *u);                          /* the keyboard goes to no widget, only to im_key: after a search, say */
 void im_cursor(ui *u, int cursor);                  /* the mouse pointer over it: UI_MOVE, UI_HAND, UI_CROSS... */
 
 /* ---- keyboard shortcuts, files and the mouse, anywhere in the frame function ----
@@ -131,6 +159,9 @@ bool im_menu_open(ui *u);                  /* a menu or drop-down list is open *
 const char *im_dropped(ui *u);             /* path of a file or folder dropped on the window, NULL for none: ask until NULL */
 bool im_mouse_at(ui *u, float *x, float *y); /* in the window. False while it is outside */
 void im_follow_mouse(ui *u);               /* run the frame function whenever the mouse moves. Call it as long as you need that */
+/* True once, when the user wants to close the window. From the first call on it only closes when you call ui_quit, which
+ * never asks. Call it in every frame, outside of any if. Not asked when Windows shuts down. */
+bool im_closing(ui *u);
 /* Runs fn once, after this frame: for a system dialog, which would hold up the frame, and the mouse button, until it closes. */
 void im_later(ui *u, void (*fn)(void *data), void *data);
 
@@ -164,10 +195,12 @@ ui_rect im_panel_where(ui *u, const char *id);
 
 /* ---- menus ---- */
 void im_menu(ui *u, const char *title);
-bool im_item(ui *u, const char *text, const char *icon); /* icon: NULL for none. True when picked */
+bool im_item(ui *u, const char *text, const char *icon); /* icon: NULL for none. True when picked. "Save\tCtrl+S": the key at the right */
 bool im_tick(ui *u, const char *text, bool on);
 void im_menu_line(ui *u);
 void im_menu_slider(ui *u, const char *text, float *value, float lo, float hi);
+void im_submenu(ui *u, const char *text, const char *icon); /* the items up to im_submenu_end are in it. Not inside another */
+void im_submenu_end(ui *u);
 
 #ifdef __cplusplus
 }

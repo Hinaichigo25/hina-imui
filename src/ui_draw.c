@@ -183,6 +183,33 @@ void ui_text(ui *u, ui_rect r, const char *s, ui_rgb c, int align) {
     draw_layout(u, l, x, ui_px(u, r.y) + (ui_px(u, r.y + r.h) - ui_px(u, r.y) - u->fmt_px) / 2, c);
     RELEASE(l);
 }
+static IDWriteTextLayout *wrapped(ui *u, const char *s, float w) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
+    WCHAR *b = n > 0 ? malloc((size_t)n * sizeof *b) : NULL;
+    if (!b) return NULL;
+    MultiByteToWideChar(CP_UTF8, 0, s, -1, b, n);
+    IDWriteTextLayout *l = ui_layout(u, b, n - 1, ui_px(u, w));
+    free(b);
+    if (!l) return NULL;
+    float h = ui_px(u, u->th.row_height); /* as far apart as labels, with the text in the middle as in those */
+    IDWriteTextFormat_SetWordWrapping((IDWriteTextFormat *)l, DWRITE_WORD_WRAPPING_WRAP);
+    IDWriteTextFormat_SetLineSpacing((IDWriteTextFormat *)l, DWRITE_LINE_SPACING_METHOD_UNIFORM, h, floorf((h - u->fmt_px) / 2) + floorf(u->fmt_px * 0.85f));
+    return l;
+}
+void ui_text_wrapped(ui *u, ui_rect r, const char *s, ui_rgb c) {
+    IDWriteTextLayout *l = *s && r.w > 0 ? wrapped(u, s, r.w) : NULL;
+    if (!l) return;
+    draw_layout(u, l, ui_px(u, r.x), ui_px(u, r.y), c);
+    RELEASE(l);
+}
+float ui_text_height(ui *u, const char *s, float w) {
+    IDWriteTextLayout *l = *s && w > 0 ? wrapped(u, s, w) : NULL;
+    if (!l) return u->th.row_height;
+    DWRITE_TEXT_METRICS m = {0};
+    IDWriteTextLayout_GetMetrics(l, &m);
+    RELEASE(l);
+    return (float)(m.lineCount ? m.lineCount : 1) * ui_px(u, u->th.row_height) / u->scale;
+}
 float ui_text_width(ui *u, const char *s) {
     WCHAR b[1024] = {0};
     int n = widen(s, b, 1024);
@@ -593,30 +620,34 @@ static void face(ui *u, ui_rect r, bool hot, bool down, bool enabled) {
 
 static void draw_list(ui *u, ui_w *w, ui_rect r) {
     ui_rect b = ui_list_body(w);
-    float rh = u->th.row_height, sb = u->th.scrollbar, fixed = 0;
+    float rh = ui_row_h(w), head = u->th.row_height, sb = u->th.scrollbar, fixed = 0;
     ui_fill(u, r, C(u, UI_field));
-    for (int i = 0; i < w->ncols; i++) fixed += w->cols[i].width;
+    for (int i = 0; i < w->ncols; i++) fixed += fmaxf(0, w->cols[i].width);
     float flex = fmaxf(20, b.w - fixed);
     if (b.y > r.y + 2) {
         ui_fill(u, (ui_rect){r.x, r.y, r.w, b.y - r.y}, C(u, UI_title));
         for (int i = 0; i < w->ncols; i++) {
+            if (w->cols[i].width < 0) continue;
             ui_rect c = ui_list_col(w, i);
             if (w->sortable && u->hot == w && !u->capture && ui_in(c, u->mx, u->my)) ui_fill(u, c, C(u, UI_select));
-            ui_text(u, (ui_rect){c.x + 6, r.y, c.w - 12, rh}, w->cols[i].title, C(u, UI_text), w->cols[i].right ? UI_RIGHT : UI_LEFT);
+            ui_text(u, (ui_rect){c.x + 6, r.y, c.w - 12, head}, w->cols[i].title, C(u, UI_text), w->cols[i].right ? UI_RIGHT : UI_LEFT);
             if (w->sortable && i == w->sort_col) {
                 float tw = ui_text_width(u, w->cols[i].title) + 6;
-                arrow(u, (ui_rect){w->cols[i].right ? c.x + c.w - 6 - tw - 8 : c.x + 6 + tw, r.y, 8, rh}, w->sort_desc ? A_DOWN : A_UP, C(u, UI_text_key));
+                arrow(u, (ui_rect){w->cols[i].right ? c.x + c.w - 6 - tw - 8 : c.x + 6 + tw, r.y, 8, head}, w->sort_desc ? A_DOWN : A_UP, C(u, UI_text_key));
             }
         }
     }
     ui_clip(u, b);
     int first = (int)(w->scroll / (double)rh), sel = (int)w->val;
-    int over = u->hot == w && !u->capture && ui_in(b, u->mx, u->my) ? (int)(((double)(u->my - b.y) + w->scroll) / (double)rh) : -1;
+    int over = -1, col;
+    if (u->hot != w || u->capture || !ui_list_at(w, u->mx, u->my, &over, &col)) over = -1;
     for (int row = first; row < w->rows; row++) {
         ui_rect q = {b.x, b.y + (float)(row * (double)rh - w->scroll), b.w, rh};
         if (q.y >= b.y + b.h) break;
-        u->behind = C(u, row == sel ? UI_select : row == over ? UI_hover : UI_field);
-        if (row == sel || row == over) ui_fill(u, q, u->behind);
+        bool on = w->multi ? w->multi[row] : row == sel;
+        u->behind = C(u, on ? UI_select : row == over ? UI_hover : UI_field);
+        if (on || row == over) ui_fill(u, q, u->behind);
+        if (w->multi && row == sel && !on && u->focus == w) ui_frame(u, q, C(u, UI_outline)); /* where the arrows go on from */
         float x = b.x;
         if (w->nodes) {
             int n = w->map[row];
@@ -628,17 +659,26 @@ static void draw_list(ui *u, ui_w *w, ui_rect r) {
             continue;
         }
         for (int i = 0; i < w->ncols; i++) {
+            if (w->cols[i].width < 0) continue;
             char t[256] = "";
             float cw = w->cols[i].width > 0 ? w->cols[i].width : flex, pad = 6;
+            if (w->draw_cell) {
+                ui_rect c = {x, q.y, cw, rh};
+                ui_clip(u, c);
+                w->draw_cell(u, c, row, i, (on ? UI_SELECTED : 0) | (row == over ? UI_HOVERED : 0), w->ud);
+                ui_unclip(u);
+                u->alpha = u->faded, x += cw;
+                continue;
+            }
             ui_rgb sw;
             if (i == 0 && w->swatch && w->swatch(row, &sw, w->ud)) {
-                ui_rect s = {x + 6, q.y + 4, rh - 8, rh - 8};
+                ui_rect s = {x + 6, q.y + (rh - fminf(rh, head)) / 2 + 4, fminf(rh, head) - 8, fminf(rh, head) - 8};
                 ui_fill(u, s, sw);
                 ui_frame(u, s, C(u, UI_edge));
-                pad = rh + 4;
+                pad = s.w + 12;
             }
-            w->cell(row, i, t, sizeof t, w->ud);
-            ui_text(u, (ui_rect){x + pad, q.y, cw - pad - 6, rh}, t, C(u, row == sel ? UI_select_text : i ? UI_text_dim : UI_text),
+            if (w->cell) w->cell(row, i, t, sizeof t, w->ud);
+            ui_text(u, (ui_rect){x + pad, q.y, cw - pad - 6, rh}, t, C(u, on ? UI_select_text : i ? UI_text_dim : UI_text),
                     w->cols[i].right ? UI_RIGHT : UI_LEFT);
             x += cw;
         }
@@ -843,10 +883,13 @@ static void draw_widget(ui *u, ui_w *w) {
     u->behind = C(u, UI_window);
     switch (w->type) {
     case W_LABEL: ui_text(u, r, w->text, C(u, w->color), UI_LEFT); break;
+    case W_PARA: ui_text_wrapped(u, r, w->para, C(u, w->color)); break;
     case W_ICON: case W_TOGGLE: {
-        float ic = fminf(u->th.icon, r.w - 4);
-        face(u, r, hot, held || (w->type == W_TOGGLE && w->val != 0), w->enabled);
-        ui_icon(u, w->icon, (ui_rect){r.x + (r.w - ic) / 2, r.y + (r.h - ic) / 2, ic, ic});
+        float side = w->para ? fminf(r.w, r.h) : r.w, ic = fminf(u->th.icon, side - 4); /* the icon keeps its place, with text too */
+        bool down = held || (w->type == W_TOGGLE && w->val != 0);
+        face(u, r, hot, down, w->enabled);
+        ui_icon(u, w->icon, (ui_rect){r.x + (side - ic) / 2, r.y + (r.h - ic) / 2, ic, ic});
+        if (w->para) ui_text(u, (ui_rect){r.x + side, r.y, r.w - side, r.h}, w->para, down ? C(u, UI_active_text) : tc, UI_LEFT);
         break;
     }
     case W_CHECK:
@@ -1009,17 +1052,20 @@ static void draw_border(ui *u) {
     ui_frame(u, r, C(u, u->focused ? UI_edge : UI_outline));
 }
 
-static void draw_popup(ui *u) {
-    int n = ui_pop_count(u);
+static void draw_popup(ui *u, int in) { /* the menu, or a submenu of it */
+    int n = ui_pop_count(u), row = 0;
     if (!n) return;
-    ui_rect r = ui_pop_rect(u);
+    pop_view v = ui_pop_view(u, in);
+    ui_rect r = v.r;
     float h = ui_pop_row_h(u);
     ui_fill(u, r, C(u, UI_window));
     for (int i = 0; i < n; i++) {
-        ui_rect q = {r.x + 1, r.y + 2 + (float)i * h, r.w - 2, h};
+        if (!ui_pop_in(u, i, in) || row++ < v.first || row > v.first + v.shown) continue;
+        ui_rect q = {r.x + 1, r.y + 2 + (float)(row - 1 - v.first) * h, r.w - 2, h};
         const menu_item *m = u->open ? &u->open->it[i] : NULL;
         const char *s = m ? m->text : u->drop->items[i];
-        bool hot = u->pop_hot == i;
+        bool sub = m && m->kind == MI_SUB, hot = !(m && m->off) && (u->pop_hot == i || (sub && ui_pop_sub(u) == i + 1));
+        u->alpha = u->faded = m && m->off ? 0.45f : 1;
         if (m && m->kind == MI_LINE) {
             ui_fill(u, (ui_rect){q.x, floorf(q.y + h / 2), q.w, 1}, C(u, UI_outline));
             continue;
@@ -1040,10 +1086,26 @@ static void draw_popup(ui *u) {
             x += 22;
         }
         if (m && m->icon[0]) ui_icon(u, m->icon, (ui_rect){x, q.y + (h - 18) / 2, 18, 18}), x += 26;
+        char left[sizeof m->text];
+        const char *key = m ? strchr(s, '\t') : NULL; /* its shortcut goes to the right */
+        if (key) {
+            snprintf(left, sizeof left, "%.*s", (int)(key - s), s);
+            ui_text(u, (ui_rect){x, q.y, q.x + q.w - x - 12, h}, key + 1, C(u, hot ? UI_select_text : UI_text_dim), UI_RIGHT);
+            s = left;
+        }
+        if (sub) arrow(u, (ui_rect){q.x + q.w - 18, q.y, 14, h}, A_RIGHT, C(u, hot ? UI_select_text : UI_edge));
         ui_text(u, (ui_rect){x, q.y, q.x + q.w - x - 4, h}, s,
                 C(u, hot ? UI_select_text : u->drop && i == (int)u->drop->val ? UI_text_key : UI_text), UI_LEFT);
     }
+    u->alpha = u->faded = 1;
     ui_frame(u, r, C(u, UI_edge));
+    for (int i = 0; i < 2; i++) { /* more above, more below */
+        if (i ? v.first + v.shown >= v.rows : !v.first) continue;
+        ui_rect q = {r.x + floorf(r.w / 2) - 12, i ? r.y + r.h - 10 : r.y, 24, 10};
+        ui_fill(u, q, C(u, UI_window));
+        ui_frame(u, q, C(u, UI_edge));
+        arrow(u, q, i ? A_DOWN : A_UP, C(u, UI_text_key));
+    }
 }
 
 void ui_paint(ui *u, ID2D1RenderTarget *rt) {
@@ -1070,14 +1132,18 @@ void ui_paint(ui *u, ID2D1RenderTarget *rt) {
     for (int i = 0; u->drag && i < u->nguides; i++) ui_fill(u, u->guide[i].r, C(u, UI_guide));
     draw_bar(u);
     draw_border(u);
-    draw_popup(u);
+    draw_popup(u, 0);
+    if (ui_pop_sub(u)) draw_popup(u, ui_pop_sub(u));
     if (u->tip_on && u->tip[0]) {
-        float w = ui_text_width(u, u->tip) + 14, h = u->th.row_height;
-        ui_rect r = {fminf(u->mx + 10, u->w - w - 4), u->my + 20, w, h};
-        if (r.y + h > u->h) r.y = u->my - h - 6;
+        float w = fminf(fminf(ceilf(ui_text_width(u, u->tip)) + 1, 360), u->w - 22), line = u->th.row_height, h = ui_text_height(u, u->tip, w);
+        bool one = h < line * 1.5f;
+        w += 14, h = one ? line : h + 6;
+        ui_rect r = {fmaxf(4, fminf(u->mx + 10, u->w - w - 4)), u->my + 20, w, h};
+        if (r.y + h > u->h) r.y = fmaxf(0, u->my - h - 6);
         ui_fill(u, r, C(u, UI_field));
         ui_frame(u, r, C(u, UI_text_key));
-        ui_text(u, r, u->tip, C(u, UI_text), UI_CENTER);
+        if (one) ui_text(u, r, u->tip, C(u, UI_text), UI_CENTER);
+        else ui_text_wrapped(u, (ui_rect){r.x + 7, r.y + 3, w - 14, h - 6}, u->tip, C(u, UI_text));
     }
     RELEASE(u->br);
     u->rt = NULL;

@@ -1072,6 +1072,138 @@ CTEST_SUITE("input for apps") {
         ui_destroy(u);
     }
 }
+static struct {
+    ui_w *list, *box, *plain, *words, *toggle, *after, *canvas;
+    const char *text;
+    int row, space, clicks, frames, col;
+    bool on, over, to_list, to_none, sorted;
+    char s[20];
+} ask;
+static ui_column some[] = {{"A", 50, false}, {"B", 60, false}, {"C", 0, false}, {"D", 40, true}};
+FRAME(f_asked) {
+    UNUSED;
+    im_mouse m;
+    ask.frames++;
+    ask.space += im_key(u, UI_KEY_SPACE, 0);
+    if (!im_panel(u, "a", "A", 400, 0, 0, 0)) return;
+    im_textbox(u, IM_BELOW, IM_FILL, ask.s, sizeof ask.s, NULL);
+    ask.box = im_last(u);
+    if (ask.to_none) im_focus_none(u), ask.to_none = false;
+    im_list(u, IM_BELOW, IM_FILL, 100, some, 4, 20, cell, NULL, &ask.row);
+    ask.list = im_last(u);
+    if (im_row(u)) ask.col = im_column(u);
+    if (ask.to_list) im_focus(u, 0), ask.to_list = false;
+    if (im_icon_button(u, IM_BELOW, "play", "Play")) ask.clicks++;
+    ask.plain = im_last(u);
+    im_button_text(u, ask.text);
+    if (im_icon_button(u, IM_RIGHT, "save", "Save")) ask.clicks += 10;
+    ask.words = im_last(u);
+    im_button_text(u, "Loop");
+    im_toggle(u, IM_RIGHT, "loop", "Repeat", &ask.on);
+    ask.toggle = im_last(u);
+    im_icon_button(u, IM_RIGHT, "stop", NULL);
+    ask.after = im_last(u);
+    im_canvas(u, IM_BELOW, 50, 20, quiet, NULL, &m);
+    ask.over = m.over, ask.canvas = im_last(u);
+}
+static ui *asked(void) {
+    memset(&ask, 0, sizeof ask);
+    some[0].width = 50, some[1].width = 60, some[3].width = 40;
+    ask.text = "Regenerate 14 files";
+    return start(f_asked, STATE(0));
+}
+CTEST_SUITE("asked for by apps") {
+    CTEST("a list given the keyboard leaves keys to the app as after a click, a button does not") {
+        ui *u = asked();
+        click_on(u, ask.box);
+        ask.to_list = true, ui_frame_now(u);
+        CHECK(u->focus == ask.list);
+        ui_key(u, VK_SPACE, 0);
+        CHECK_EQ_INT(ask.space, 1);
+        ui_key(u, VK_DOWN, 0);
+        CHECK_EQ_INT(ask.row, 1);
+        ui_focus(ask.plain, 0);
+        ui_key(u, VK_SPACE, 0);
+        CHECK(ask.space == 1 && ask.clicks == 1);
+        ui_destroy(u);
+    }
+    CTEST("the keyboard can be taken from a text box, with its unfinished text") {
+        ui *u = asked();
+        click_on(u, ask.box);
+        ui_type(u, L"ab"), ui_compose(u, L"\x304b", 1);
+        ask.to_none = true, ui_frame_now(u);
+        CHECK(!u->focus && !im_focused(u, "a") && !ask.box->comp);
+        ui_key(u, VK_SPACE, 0), ui_type(u, L"c");
+        CHECK_EQ_INT(ask.space, 1);
+        CHECK_EQ_STR(ask.s, "ab");
+        im_focus_none(u);
+        ui_destroy(u);
+    }
+    CTEST("text makes a button wider, belongs to it, and is for that one only") {
+        ui *u = asked();
+        ui_rect p = ui_where(ask.plain), w = ui_where(ask.words), t = ui_where(ask.toggle), a = ui_where(ask.after);
+        CHECK(p.w == p.h && a.w == a.h && w.h == p.h && t.w > t.h);
+        CHECK(w.w >= w.h + ui_text_width(u, ask.text) && t.x >= w.x + w.w && a.x >= t.x + t.w);
+        click(u, w.x + w.w - 3, w.y + 5);
+        CHECK_EQ_INT(ask.clicks, 10);
+        click(u, t.x + t.w - 3, t.y + 5);
+        CHECK(ask.on);
+        ui_w *same = ask.words;
+        ask.text = "Save", ui_frame_now(u);
+        CHECK(ask.words == same && ui_where(same).w < w.w);
+        CHECK(ui_shot(u, TMP("words.png"), 1000, 700, 1));
+        ask.text = NULL, ui_frame_now(u);
+        CHECK(ask.words == same && ui_where(same).w == p.w && !same->para);
+        ui_destroy(u);
+    }
+    CTEST("a column can hide, and the others keep their numbers") {
+        ui *u = asked();
+        ui_rect b = ui_list_body(ask.list);
+        int row, col;
+        some[1].width = -1, ui_frame_now(u);
+        CHECK(ui_list_at(ask.list, b.x + 49, b.y + 5, &row, &col) && col == 0);
+        CHECK(ui_list_at(ask.list, b.x + 51, b.y + 5, &row, &col) && col == 2);
+        CHECK_NEAR(ui_list_col(ask.list, 2).w, b.w - 90, 0.01);
+        CHECK_NEAR(ui_list_col(ask.list, 3).x, b.x + b.w - 40, 0.01);
+        some[0].width = some[3].width = -1;
+        CHECK(ui_list_at(ask.list, b.x + 1, b.y + 5, &row, &col) && col == 2);
+        CHECK(ui_list_at(ask.list, b.x + b.w - 1, b.y + 5, &row, &col) && col == 2);
+        click(u, b.x + 5, b.y + 25);
+        CHECK(ask.row == 1 && ask.col == 2);
+        CHECK(ui_shot(u, TMP("hidden.png"), 1000, 700, 1));
+        ui_destroy(u);
+    }
+    CTEST("the repaint after the mouse enters or leaves a canvas sees it") {
+        ui *u = asked();
+        ui_rect r = ui_where(ask.canvas);
+        ui_shot(u, TMP("over.png"), 1000, 700, 1);
+        u->dirty = false, ask.frames = 0;
+        ui_mouse_move(u, r.x + 5, r.y + 5);
+        CHECK(u->dirty);
+        ui_shot(u, TMP("over.png"), 1000, 700, 1);
+        CHECK(ask.over && ask.frames > 0);
+        u->dirty = false;
+        ui_mouse_move(u, -1000, -1000);
+        CHECK(u->dirty);
+        ui_shot(u, TMP("over.png"), 1000, 700, 1);
+        CHECK(!ask.over);
+        ui_destroy(u);
+    }
+    CTEST("the window's place is kept for its start, at least as large as allowed") {
+        ui *u = asked();
+        ui_place p = {0};
+        float w, h;
+        ui_set_size(u, 900, 600, 500, 400);
+        CHECK(!ui_get_place(u, &p));
+        ui_set_place(u, &p); /* nothing saved yet */
+        CHECK(!ui_get_place(u, &p) && u->w == 900);
+        ui_set_place(u, &(ui_place){-70, 30, 300, 450, true});
+        CHECK(ui_get_place(u, &p) && p.x == -70 && p.y == 30 && p.w == 500 && p.h == 450 && p.maximized);
+        ui_get_size(u, &w, &h);
+        CHECK(w == 500 && h == 450 && u->w == 500);
+        ui_destroy(u);
+    }
+}
 static char longer[3000];
 FRAME(f_long) {
     UNUSED;
@@ -1770,6 +1902,566 @@ CTEST_SUITE("placing, rows and waiting") {
         for (int i = 0; i < 100; i++) ui_tick(u, 0.05);
         CHECK_EQ_INT(D.frames, 0);
         CHECK_NEAR(D.waited, 2.4, 1e-6);
+        ui_destroy(u);
+    }
+}
+
+/* ---- lists that draw themselves, several selected rows, wrapped text, tips, closing, menus in menus ---- */
+static struct rows_state {
+    bool sel[50000], multi, height, off, closing, ask, tips, follow;
+    int rows, row, did, col, changes, asked, show, added, shift, first, hover_row, hover_col, drawn, low, high, picked, menu_row, closes;
+    int state[200];
+    im_mouse last;
+    ui_w *list, *text, *box, *canvas;
+    const char *words, *tip;
+} R;
+static void draw_row(ui *u, ui_rect r, int row, int col, int state, void *ud) {
+    (void)ud;
+    R.drawn++, R.low = row < R.low ? row : R.low, R.high = row > R.high ? row : R.high;
+    if (row < 200 && !col) R.state[row] = state;
+    ui_fill(u, (ui_rect){r.x, r.y - 50, r.w, r.h + 100}, 0x00ff00); /* too much: it is cut off */
+    ui_opacity(u, 0.5f);
+}
+FRAME(f_rows) {
+    UNUSED;
+    if (R.closing && im_closing(u)) R.closes++;
+    im_menu(u, "File");
+    im_disabled(u, R.off);
+    if (im_item(u, "Open\tCtrl+O", NULL)) R.picked = 1;
+    im_menu_line(u);
+    im_submenu(u, "Rate", NULL);
+    if (im_item(u, "Bad", NULL)) R.picked = 2;
+    im_disabled(u, true);
+    if (im_item(u, "Never", NULL)) R.picked = 3;
+    if (im_item(u, "Good", NULL)) R.picked = 4;
+    im_submenu_end(u);
+    if (im_item(u, "Quit", NULL)) R.picked = 5;
+    if (!im_panel(u, "a", "A", 300, 0, 0, 0)) return;
+    R.changes += im_list(u, IM_BELOW, 200, 202, cols, 2, R.rows, cell, NULL, &R.row);
+    R.list = im_last(u);
+    if (R.multi) R.asked += im_multi(u, R.sel);
+    if (R.height) im_rows(u, 46, draw_row);
+    if (im_row(u)) R.did = im_row(u), R.col = im_column(u);
+    if (R.shift) im_rows_added(u, R.added), R.shift = 0;
+    if (R.show >= 0) im_show_row(u, R.show), R.show = -1;
+    R.first = im_first_row(u);
+    if (!im_hover_cell(u, &R.hover_row, &R.hover_col)) R.hover_row = R.hover_col = -1;
+    static char tip[40];
+    snprintf(tip, sizeof tip, "row %d", R.hover_row);
+    if (R.tips && R.hover_row >= 0) im_tip(u, tip);
+    im_popup(u);
+    if (R.row == 2) im_item(u, "Only here", NULL);
+    im_text(u, IM_BELOW, IM_FILL, UI_text, R.words);
+    R.text = im_last(u);
+    im_disabled(u, true);
+    im_item(u, "late", NULL); /* goes into the list's menu, with its own gray */
+    im_checkbox(u, IM_BELOW, IM_FIT, "Check", &T.on[0]);
+    R.box = im_last(u);
+    if (R.tips) im_tip(u, R.tip);
+    im_mouse m;
+    if (im_canvas(u, IM_BELOW, 100, 60, quiet, NULL, &m)) R.last = m, calls++, R.menu_row = m.right ? (int)m.x : R.menu_row;
+    R.canvas = im_last(u);
+    im_popup(u);
+    if (R.menu_row == 7) im_item(u, "Seven", NULL);
+}
+static ui *rows_app(int rows) {
+    memset(&R, 0, sizeof R);
+    R.rows = rows, R.show = -1, R.multi = true, R.words = "Short", R.tip = "", R.menu_row = -1, R.low = 1 << 30;
+    return start(f_rows, STATE(0));
+}
+static void row_click(ui *u, int row, int clicks, int mods) {
+    ui_rect b = ui_list_body(R.list);
+    float y = b.y + (float)(row * (double)ui_row_h(R.list) - R.list->scroll) + 3;
+    ui_mouse_down(u, b.x + 20, y, clicks, mods), ui_mouse_up(u, b.x + 20, y);
+}
+static const char *picks(void) { /* the first 10 rows */
+    static char s[12];
+    for (int i = 0; i < 10; i++) s[i] = R.sel[i] ? 'x' : '.';
+    return s;
+}
+static void glide(ui *u) { for (int i = 0; i < 100; i++) ui_tick(u, 0.05), ui_frame_now(u); }
+
+CTEST_SUITE("bigger lists") {
+    CTEST("clicks with Ctrl and Shift, arrows and Ctrl+A select several rows") {
+        ui *u = rows_app(10);
+        CHECK_EQ_STR(picks(), "..........");
+        row_click(u, 2, 1, 0);
+        CHECK_EQ_STR(picks(), "..x.......");
+        row_click(u, 4, 1, UI_CTRL);
+        CHECK_EQ_STR(picks(), "..x.x.....");
+        row_click(u, 2, 1, UI_CTRL);
+        CHECK_EQ_STR(picks(), "....x.....");
+        row_click(u, 4, 1, 0), row_click(u, 6, 1, UI_SHIFT);
+        CHECK_EQ_STR(picks(), "....xxx...");
+        row_click(u, 3, 1, UI_SHIFT); /* from the same start */
+        CHECK_EQ_STR(picks(), "...xx.....");
+        row_click(u, 7, 1, UI_CTRL), row_click(u, 8, 1, UI_CTRL | UI_SHIFT);
+        CHECK_EQ_STR(picks(), "...xx..xx.");
+        CHECK_EQ_INT(R.asked, 7); /* the plain click on the only selected row changed nothing */
+        ui_key(u, VK_DOWN, 0);
+        CHECK_EQ_STR(picks(), ".........x");
+        ui_key(u, VK_UP, UI_SHIFT), ui_key(u, VK_UP, UI_SHIFT);
+        CHECK_EQ_STR(picks(), ".......xxx");
+        ui_key(u, VK_HOME, UI_SHIFT);
+        CHECK_EQ_STR(picks(), "xxxxxxxxxx");
+        ui_key(u, VK_UP, 0); /* at the end already, but now it is only that one */
+        CHECK_EQ_STR(picks(), "x.........");
+        R.asked = 0;
+        CHECK(ui_key(u, 'A', UI_CTRL));
+        CHECK_EQ_STR(picks(), "xxxxxxxxxx");
+        CHECK_EQ_INT(R.asked, 1);
+        ui_key(u, VK_RETURN, 0);
+        CHECK_EQ_INT(R.did, UI_ROW_ENTER);
+        CHECK_EQ_STR(picks(), "xxxxxxxxxx");
+        ui_destroy(u);
+    }
+    CTEST("a right click keeps a selection it is on, and takes another row alone") {
+        ui *u = rows_app(10);
+        row_click(u, 1, 1, 0), row_click(u, 3, 1, UI_SHIFT);
+        ui_rect b = ui_list_body(R.list);
+        ui_mouse_right(u, b.x + 5, b.y + 2 * 20 + 3);
+        CHECK_EQ_STR(picks(), ".xxx......");
+        CHECK(u->open && u->open->n == 2 && R.row == 2); /* the item that is only there for row 2 */
+        ui_key(u, VK_ESCAPE, 0);
+        ui_mouse_right(u, b.x + 5, b.y + 5 * 20 + 3);
+        CHECK_EQ_STR(picks(), ".....x....");
+        CHECK(u->open && u->open->n == 1);
+        ui_destroy(u);
+    }
+    CTEST("rows that vanish before the click arrives do not matter, nor does an empty list") {
+        ui *u = rows_app(10);
+        row_click(u, 9, 1, 0);
+        R.rows = 3, row_click(u, 8, 1, UI_SHIFT);
+        CHECK(R.row >= 0 && R.row <= 2);
+        for (int i = 3; i < 9; i++) CHECK(!R.sel[i]);
+        R.rows = 0, ui_frame_now(u);
+        CHECK(!ui_key(u, 'A', UI_CTRL));
+        ui_key(u, VK_DOWN, UI_SHIFT);
+        ui_destroy(u);
+    }
+    CTEST("cells are drawn only in view, cut off, with their state, at the list's own height") {
+        ui *u = rows_app(50000);
+        R.height = true, R.row = 1, R.sel[0] = R.sel[2] = true;
+        ui_frame_now(u);
+        ui_rect b = ui_list_body(R.list);
+        ui_mouse_move(u, b.x + b.w - 10, b.y + 46 + 40); /* the second row, at 46 each */
+        CHECK(ui_shot(u, TMP("rows.png"), 1000, 700, 1));
+        CHECK(R.low == 0 && R.high >= 3 && R.high <= 4);
+        CHECK(R.state[0] == UI_SELECTED && R.state[1] == UI_HOVERED && R.state[2] == UI_SELECTED && R.state[3] == 0);
+        CHECK(R.hover_row == 1 && R.hover_col == 1);
+        ui_mouse_down(u, b.x + b.w - 10, b.y + 46 + 40, 1, 0), ui_mouse_up(u, b.x + b.w - 10, b.y + 46 + 40);
+        CHECK(R.did == UI_ROW_CLICK && R.col == 1 && R.row == 1);
+        ui_mouse_down(u, b.x + 10, b.y + 46 + 40, 2, 0), ui_mouse_up(u, b.x + 10, b.y + 46 + 40);
+        CHECK(R.did == UI_ROW_DOUBLE && R.col == 0);
+        ui_key(u, VK_DOWN, 0);
+        CHECK(R.row == 2 && R.col == -1);
+        ui_key(u, VK_END, 0), glide(u);
+        CHECK_NEAR(R.list->scroll, 50000 * 46.0 - (double)b.h, 0.01);
+        R.height = false, ui_frame_now(u); /* the theme's height again */
+        CHECK_NEAR(ui_row_h(R.list), 20, 0.01);
+        CHECK(R.list->scroll <= (double)ui_list_max(R.list) && R.row == 49999);
+        ui_destroy(u);
+    }
+    CTEST("a list scrolls to a row only when it has to, and stays put when rows come above") {
+        ui *u = rows_app(1000); /* 9 rows of 20 in view */
+        R.show = 5, ui_frame_now(u), glide(u);
+        CHECK_EQ_INT(R.first, 0);
+        R.show = 120, ui_frame_now(u), glide(u);
+        CHECK(R.first > 110 && R.first <= 120 && R.row == 0);
+        ui_rect b = ui_list_body(R.list);
+        CHECK_NEAR(R.list->scroll, 121 * 20.0 - (double)b.h + 20, 0.01); /* one row of room below */
+        double at = R.list->scroll;
+        R.show = 120, ui_frame_now(u);
+        CHECK(R.list->scroll_to == at);
+        R.rows += 7, R.row = 7, R.shift = 1, R.added = 7, ui_frame_now(u); /* the selected one, out of view, moves down with them */
+        CHECK_NEAR(R.list->scroll, at + 140, 0.01);
+        CHECK_NEAR(R.list->scroll_to, at + 140, 0.01);
+        R.rows -= 7, R.row = 0, R.shift = 1, R.added = -7, ui_frame_now(u);
+        CHECK_NEAR(R.list->scroll, at, 0.01);
+        R.row = 500, R.shift = 1, R.added = 0, ui_frame_now(u); /* another row, without going there */
+        CHECK(R.list->scroll == at && R.row == 500);
+        R.row = 600, ui_frame_now(u);
+        CHECK(R.list->scroll > at);
+        R.show = 100000, ui_frame_now(u), glide(u);
+        CHECK_NEAR(R.list->scroll, ui_list_max(R.list), 0.01);
+        ui_destroy(u);
+    }
+}
+
+CTEST_SUITE("wrapped text and tips") {
+    CTEST("text breaks between words, at line ends, in Japanese and inside a long path, and its panel grows") {
+        ui *u = rows_app(3);
+        float one = ui_text_height(u, "Short", 200), panel = im_panel_where(u, "a").h;
+        CHECK_NEAR(one, 20, 0.01);
+        CHECK_NEAR(ui_text_height(u, "", 200), 20, 0.01);
+        CHECK_NEAR(ui_text_height(u, "a\nb\nc", 200), 60, 0.01);
+        CHECK_NEAR(ui_text_height(u, "two words", ui_text_width(u, "two words") + 2), 20, 0.01);
+        CHECK_NEAR(ui_text_height(u, "two words", ui_text_width(u, "two words") - 8), 40, 0.01);
+        CHECK(ui_text_height(u, "C:/a/very/long/path/without/any/spaces/in/it/at/all.wav", 100) >= 80);
+        CHECK(ui_text_height(u, "\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\xe3\x81\xae\xe6\x96\x87\xe7\xab\xa0\xe3\x81\xa7\xe3\x81\x99", 60) >= 40);
+        R.words = "One line\nand another", ui_frame_now(u);
+        CHECK_NEAR(ui_where(R.text).h, 40, 0.01);
+        CHECK_NEAR(im_panel_where(u, "a").h, panel + 20, 0.01);
+        static char big[6001]; /* longer than any label */
+        memset(big, 'x', 6000);
+        for (int i = 9; i < 6000; i += 10) big[i] = ' ';
+        R.words = big, ui_frame_now(u);
+        CHECK(ui_where(R.text).h > 1000);
+        char back[6001];
+        CHECK_EQ_INT((int)ui_get_text(R.text, back, sizeof back), 6000);
+        R.words = "Short", ui_frame_now(u);
+        CHECK_NEAR(im_panel_where(u, "a").h, panel, 0.01);
+        u->dirty = false, ui_tick(u, 0.05);
+        CHECK(!u->dirty);
+        ui_destroy(u);
+    }
+    CTEST("the text follows a panel that was made wider") {
+        ui *u = rows_app(3);
+        R.words = "These words need two lines in a panel that is 300 wide", ui_frame_now(u);
+        CHECK_NEAR(ui_where(R.text).h, 40, 0.01);
+        ui_rect p = im_panel_where(u, "a");
+        ui_mouse_down(u, p.x + p.w - 1, p.y + 60, 1, 0);
+        ui_mouse_move(u, p.x + p.w + 200, p.y + 60), ui_mouse_up(u, p.x + p.w + 200, p.y + 60);
+        ui_frame_now(u);
+        CHECK_NEAR(ui_where(R.text).h, 20, 0.01);
+        ui_destroy(u);
+    }
+    CTEST("any widget can have a tip, also a gray one, and a list one for each cell") {
+        ui *u = rows_app(10);
+        R.tips = true, R.tip = "What it does", ui_frame_now(u);
+        ui_rect c = ui_where(R.box), b = ui_list_body(R.list);
+        ui_mouse_move(u, c.x + 5, c.y + 5), ui_tick(u, 0.5);
+        CHECK(u->tip_on);
+        CHECK_EQ_STR(u->tip, "What it does");
+        ui_mouse_move(u, b.x + 5, b.y + 5), ui_frame_now(u);
+        CHECK(!u->tip_on);
+        ui_tick(u, 0.5);
+        CHECK(u->tip_on);
+        CHECK_EQ_STR(u->tip, "row 0");
+        ui_mouse_move(u, b.x + 5, b.y + 45), ui_frame_now(u);
+        CHECK(!u->tip_on);
+        CHECK_EQ_STR(u->tip, "row 2");
+        R.tip = "Long enough for several lines: it says what this option does, when to use it, and what happens to the files if you "
+                "change it later.\nAnd one more line.";
+        ui_frame_now(u), ui_mouse_move(u, c.x + 5, c.y + 5), ui_tick(u, 0.5);
+        CHECK(ui_shot(u, TMP("tip.png"), 1000, 700, 1));
+        R.tips = false, ui_frame_now(u);
+        CHECK_EQ_STR(u->tip, "");
+        ui_destroy(u);
+    }
+}
+
+CTEST_SUITE("closing, panning and menus in menus") {
+    CTEST("an app that asks first is not closed until it calls ui_quit") {
+        ui *u = rows_app(3);
+        CHECK(ui_close(u)); /* it never called im_closing */
+        R.closing = true, ui_frame_now(u);
+        CHECK(!ui_close(u));
+        CHECK_EQ_INT(R.closes, 1);
+        ui_frame_now(u);
+        CHECK_EQ_INT(R.closes, 1);
+        CHECK(!ui_close(u));
+        CHECK_EQ_INT(R.closes, 2);
+        ui_quit(u);
+        CHECK(ui_close(u));
+        CHECK_EQ_INT(R.closes, 2);
+        ui_destroy(u);
+    }
+    CTEST("the right and middle button move a canvas, and a still right click opens a menu that suits the place") {
+        ui *u = rows_app(3);
+        ui_rect r = ui_where(R.canvas);
+        calls = 0;
+        ui_pan_start(u, r.x + 20, r.y + 20, false);
+        ui_mouse_move(u, r.x + 22, r.y + 21); /* an unsteady hand */
+        CHECK_EQ_INT(calls, 0);
+        ui_mouse_move(u, r.x + 30, r.y + 21);
+        CHECK(calls == 1 && R.last.pan_x == 10 && R.last.pan_y == 1 && R.last.panning && R.last.drag_x == 0 && !R.last.held);
+        ui_mouse_move(u, r.x - 70, r.y + 21);
+        CHECK(calls == 2 && R.last.pan_x == -100 && !R.last.over);
+        CHECK(!ui_pan_end(u, r.x - 70, r.y + 21, true)); /* the other button */
+        CHECK(ui_pan_end(u, r.x - 70, r.y + 21, false));
+        CHECK(!u->open && calls == 2);
+        ui_pan_start(u, r.x + 7, r.y + 20, false);
+        CHECK(!ui_pan_end(u, r.x + 7, r.y + 20, false));
+        ui_mouse_right(u, r.x + 7, r.y + 20);
+        CHECK(R.last.right && u->open && u->open->n == 1);
+        ui_key(u, VK_ESCAPE, 0);
+        ui_mouse_right(u, r.x + 9, r.y + 20);
+        CHECK(!u->open);
+        ui_pan_start(u, ui_where(R.box).x + 2, ui_where(R.box).y + 2, true); /* not a canvas */
+        CHECK(!u->pan);
+        ui_destroy(u);
+    }
+    CTEST("gray items cannot be picked, and the arrows pass over them") {
+        ui *u = rows_app(3);
+        R.off = true, ui_frame_now(u);
+        ui_key(u, VK_F10, 0);
+        CHECK_EQ_INT(u->pop_hot, 2);
+        ui_rect m = ui_pop_rect(u, 0);
+        click(u, m.x + 20, m.y + 10);
+        CHECK(R.picked == 0 && u->open);
+        CHECK(R.box->enabled); /* the gray of an item does not end up here */
+        ui_key(u, VK_UP, 0), ui_key(u, VK_RETURN, 0);
+        CHECK(R.picked == 5 && !u->open);
+        R.off = false, ui_frame_now(u);
+        ui_key(u, VK_F10, 0), ui_key(u, VK_RETURN, 0);
+        CHECK_EQ_INT(R.picked, 1);
+        ui_destroy(u);
+    }
+    CTEST("a submenu opens beside its item, with the mouse or the arrows") {
+        ui *u = rows_app(3);
+        ui_key(u, VK_F10, 0);
+        ui_rect m = ui_pop_rect(u, 0);
+        CHECK_NEAR(m.h, 4 * 22 + 4, 0.01); /* what is in the submenu is not here */
+        ui_mouse_move(u, m.x + 20, m.y + 2 + 2 * 22 + 5);
+        CHECK_EQ_INT(ui_pop_sub(u), 3);
+        ui_rect s = ui_pop_rect(u, 3);
+        CHECK(s.x >= m.x + m.w - 2 && s.y > m.y && s.h < m.h);
+        ui_mouse_move(u, s.x + 10, s.y + 10);
+        CHECK(ui_pop_sub(u) == 3 && u->pop_hot == 3);
+        CHECK(ui_shot(u, TMP("submenu.png"), 1000, 700, 1));
+        click(u, s.x + 10, s.y + 2 + 22 + 5); /* the gray one */
+        CHECK(R.picked == 0 && u->open);
+        click(u, s.x + 10, s.y + 2 + 44 + 5);
+        CHECK(R.picked == 4 && !u->open);
+        ui_key(u, VK_F10, 0), ui_key(u, VK_DOWN, 0);
+        CHECK_EQ_INT(ui_pop_sub(u), 0);
+        ui_key(u, VK_RIGHT, 0);
+        CHECK(ui_pop_sub(u) == 3 && u->pop_hot == 3);
+        ui_key(u, VK_DOWN, 0);
+        CHECK_EQ_INT(u->pop_hot, 5);
+        ui_key(u, VK_LEFT, 0);
+        CHECK(ui_pop_sub(u) == 0 && u->pop_hot == 2 && u->open);
+        ui_key(u, VK_RETURN, 0), ui_key(u, VK_ESCAPE, 0);
+        CHECK(u->open && ui_pop_sub(u) == 0);
+        ui_key(u, VK_DOWN, 0);
+        CHECK_EQ_INT(u->pop_hot, 6);
+        ui_mouse_move(u, m.x + 20, m.y + 2 + 2 * 22 + 5), ui_mouse_move(u, m.x + 20, m.y + 8);
+        CHECK_EQ_INT(ui_pop_sub(u), 0);
+        ui_destroy(u);
+    }
+}
+
+/* ---- what the first app that used the new lists and menus found ---- */
+static struct found {
+    bool no_list, no_canvas, no_items, dialog, names;
+    int rows, row, labels, items, choice, first, shift, picked;
+    bool sel[2000];
+    const char *words;
+    char name[32];
+    ui_w *list, *canvas, *drop, *text;
+    im_mouse m;
+} Q;
+#define TEN "One of many", "One of many", "One of many", "One of many", "One of many", "One of many", "One of many", "One of many", "One of many", "One of many"
+static const char *const many[40] = {TEN, TEN, TEN, TEN};
+FRAME(f_found) {
+    UNUSED;
+    im_menu(u, "File");
+    im_item(u, "Open", NULL);
+    if (im_panel(u, "a", "A", 300, 0, 0, 0)) {
+        if (!Q.no_list) {
+            im_list(u, IM_BELOW, 200, 202, cols, 2, Q.rows, cell, NULL, &Q.row);
+            Q.list = im_last(u);
+            im_multi(u, Q.sel);
+            if (Q.shift) im_rows_added(u, Q.shift), Q.shift = 0;
+            Q.first = im_first_row(u);
+            im_popup(u);
+            for (int i = 0; i < Q.items && !Q.no_items; i++)
+                if (im_item(u, "Item", NULL)) Q.picked = i + 1;
+        }
+        im_text(u, IM_BELOW, IM_FILL, UI_text, Q.words);
+        for (int i = 0; i < Q.labels; i++) im_label(u, IM_BELOW, IM_FILL, UI_text, "Label %d", i);
+        if (Q.names) im_icon_button(u, IM_BELOW, Q.name, NULL), im_popup(u), im_item(u, "x", NULL);
+        if (!Q.no_canvas) {
+            im_canvas(u, IM_BELOW, 100, 60, quiet, NULL, &Q.m);
+            Q.canvas = im_last(u);
+            im_popup(u), im_item(u, "y", NULL);
+        }
+        im_dropdown(u, IM_BELOW, 120, many, 40, &Q.choice);
+        Q.drop = im_last(u);
+    }
+    if (im_dialog(u, "d", "D", 420, 0, 0, 0, &Q.dialog)) {
+        im_text(u, IM_BELOW, IM_FILL, UI_text, "A question that is long enough to need several lines in a dialog as narrow as a user may want to make it.");
+        Q.text = im_last(u);
+        im_icon_button(u, IM_BELOW, "play", NULL);
+    }
+}
+static ui *found(void) {
+    memset(&Q, 0, sizeof Q);
+    Q.rows = 1000, Q.items = 3, Q.words = "Short";
+    return start(f_found, STATE(0));
+}
+static int count_widgets(ui *u) {
+    int n = 0;
+    for (const ui_w *w = u->panels[0]->first; w; w = w->next) n++;
+    return n;
+}
+static void found_click(ui *u, int row, int mods) {
+    ui_rect b = ui_list_body(Q.list);
+    float y = b.y + (float)(row * 20.0 - Q.list->scroll) + 3;
+    ui_mouse_down(u, b.x + 20, y, 1, mods), ui_mouse_up(u, b.x + 20, y);
+}
+static void found_menu(ui *u) {
+    ui_rect b = ui_list_body(Q.list);
+    ui_mouse_right(u, b.x + 20, b.y + 10);
+}
+
+CTEST_SUITE("found by the first app") {
+    CTEST("the arrows keep their place in a menu while the mouse rests") {
+        ui *u = found();
+        found_menu(u);
+        float x = u->mx, y = u->my;
+        ui_key(u, VK_DOWN, 0), ui_key(u, VK_DOWN, 0);
+        ui_mouse_move(u, x, y);
+        CHECK_EQ_INT(u->pop_hot, 1);
+        ui_key(u, VK_RETURN, 0);
+        CHECK_EQ_INT(Q.picked, 2);
+        ui_destroy(u);
+    }
+    CTEST("a right-click menu closes with its widget, and when it has no items") {
+        ui *u = found();
+        found_menu(u);
+        CHECK(u->open);
+        Q.no_list = true, ui_frame_now(u);
+        CHECK(!im_menu_open(u));
+        Q.no_list = false, ui_frame_now(u), found_menu(u);
+        CHECK(u->open);
+        Q.no_items = true, ui_frame_now(u);
+        CHECK(!im_menu_open(u));
+        Q.no_items = false, ui_frame_now(u), found_menu(u);
+        ui_key(u, VK_UP, 0);
+        CHECK_EQ_INT(u->pop_hot, 2);
+        Q.items = 1, ui_frame_now(u);
+        CHECK(u->open && u->pop_hot == -1);
+        ui_key(u, VK_RETURN, 0);
+        CHECK_EQ_INT(Q.picked, 0);
+        ui_destroy(u);
+    }
+    CTEST("Alt+F4 is for Windows also while a menu is open") {
+        ui *u = found();
+        found_menu(u);
+        CHECK(!ui_key(u, VK_F4, UI_ALT));
+        CHECK(!u->open);
+        ui_destroy(u);
+    }
+    CTEST("labels that move and names that change do not add up") {
+        ui *u = found();
+        Q.labels = 10, ui_frame_now(u);
+        int n = 0;
+        for (int i = 0; i < 400; i++) {
+            Q.words = i % 2 ? "One line" : "One\nand another", ui_frame_now(u);
+            if (i == 20) n = count_widgets(u);
+        }
+        CHECK_EQ_INT(count_widgets(u), n);
+        Q.names = true;
+        for (int i = 0; i < 1000; i++) {
+            snprintf(Q.name, sizeof Q.name, "no-icon-%d", i % 400), ui_frame_now(u);
+            if (i % 50 == 0) ui_tick(u, 0.01);
+        }
+        ui_tick(u, 0.01);
+        CHECK(count_widgets(u) < 200);
+        ui_rect r = ui_where(Q.drop);
+        CHECK(r.w > 0);
+        found_menu(u); /* the menus of those that went are not used up */
+        CHECK(u->open && u->npopups <= 12);
+        ui_destroy(u);
+    }
+    CTEST("Ctrl+A does not scroll") {
+        ui *u = found();
+        found_click(u, 0, 0);
+        ui_wheel(u, -10), glide(u);
+        double at = Q.list->scroll;
+        CHECK(at > 100);
+        ui_key(u, 'A', UI_CTRL), glide(u);
+        CHECK(Q.list->scroll == at && Q.sel[999]);
+        ui_destroy(u);
+    }
+    CTEST("Shift+click starts at the same row after rows came above") {
+        ui *u = found();
+        found_click(u, 2, 0), found_click(u, 5, UI_SHIFT);
+        memmove(Q.sel + 3, Q.sel, 900), memset(Q.sel, 0, 3);
+        Q.rows += 3, Q.row += 3, Q.shift = 3, ui_frame_now(u), glide(u);
+        CHECK_EQ_INT(Q.row, 8);
+        found_click(u, 10, UI_SHIFT);
+        int n = 0;
+        for (int i = 0; i < 20; i++) n += Q.sel[i];
+        CHECK(n == 6 && Q.sel[5] && Q.sel[10]);
+        ui_destroy(u);
+    }
+    CTEST("a list with far fewer rows shows them at once") {
+        ui *u = found();
+        ui_key(u, VK_END, 0), found_click(u, 0, 0), ui_wheel(u, -200), glide(u);
+        CHECK(Q.first > 500);
+        Q.rows = 12, ui_frame_now(u);
+        CHECK(Q.first <= 3 && Q.list->scroll <= (double)ui_list_max(Q.list));
+        Q.rows = 0, ui_frame_now(u);
+        CHECK(Q.first == 0 && Q.list->scroll == 0);
+        ui_destroy(u);
+    }
+    CTEST("a dialog made narrower or wider still fits its text") {
+        ui *u = found();
+        Q.dialog = true, ui_frame_now(u);
+        float tall = im_panel_where(u, "d").h;
+        for (int way = -1; way <= 1; way += 2) {
+            ui_rect p = im_panel_where(u, "d");
+            ui_mouse_down(u, p.x + p.w - 1, p.y + p.h / 2, 1, 0);
+            for (int i = 1; i <= 20; i++) ui_mouse_move(u, p.x + p.w - 1 + (float)(way * i * (way < 0 ? 9 : 15)), p.y + p.h / 2), ui_frame_now(u);
+            ui_mouse_up(u, u->mx, u->my), ui_frame_now(u);
+            p = im_panel_where(u, "d");
+            ui_rect t = ui_where(Q.text);
+            CHECK(way < 0 ? p.h > tall : p.h <= tall);
+            CHECK_NEAR(p.y + p.h, t.y + t.h + 6 + 32 + 12, 0.01);
+        }
+        ui_destroy(u);
+    }
+    CTEST("a canvas that goes while it is panned leaves nothing behind") {
+        ui *u = found();
+        ui_rect r = ui_where(Q.canvas);
+        ui_pan_start(u, r.x + 20, r.y + 20, false);
+        ui_mouse_move(u, r.x + 40, r.y + 20);
+        ui_mouse_down(u, r.x + 40, r.y + 20, 1, 0), ui_mouse_up(u, r.x + 40, r.y + 20); /* the left button changes nothing */
+        CHECK(u->pan && u->panning && Q.m.panning);
+        Q.no_canvas = true, ui_frame_now(u);
+        CHECK(u->panning && !u->pan);
+        ui_mouse_move(u, r.x + 50, r.y + 20);
+        CHECK(ui_pan_end(u, r.x + 50, r.y + 20, false)); /* not a click */
+        CHECK(!u->panning && u->hover_t >= 0);
+        ui_destroy(u);
+    }
+    CTEST("menu titles follow the window's state in the same frame") {
+        ui *u = found();
+        ui_set_title(u, "Title"), u->maximized = true, ui_resize(u, 1200, 800), ui_frame_now(u);
+        float y = u->menus[0]->bar.y;
+        u->maximized = false, ui_resize(u, 1000, 700), ui_frame_now(u);
+        CHECK(u->menus[0]->bar.y > y);
+        CHECK_NEAR(u->menus[0]->bar.y, ui_frame_w(u), 0.01);
+        ui_destroy(u);
+    }
+    CTEST("menus and drop-down lists taller than the window scroll") {
+        ui *u = found();
+        Q.items = 40, ui_frame_now(u), found_menu(u);
+        pop_view v = ui_pop_view(u, 0);
+        CHECK(v.rows == 40 && v.shown == 31 && v.r.y >= 0 && v.r.y + v.r.h <= 700);
+        ui_mouse_move(u, v.r.x + 10, v.r.y + 5);
+        CHECK_EQ_INT(u->pop_hot, 0);
+        ui_wheel(u, -2);
+        CHECK(ui_pop_view(u, 0).first == 6 && u->pop_hot == 6);
+        CHECK(ui_shot(u, TMP("tall.png"), 1000, 700, 1));
+        ui_wheel(u, -50);
+        CHECK_EQ_INT(ui_pop_view(u, 0).first, 9);
+        click(u, v.r.x + 10, v.r.y + v.r.h - 5);
+        CHECK_EQ_INT(Q.picked, 40);
+        found_menu(u), ui_key(u, VK_UP, 0);
+        CHECK(u->pop_hot == 39 && ui_pop_view(u, 0).first == 9);
+        ui_key(u, VK_DOWN, 0);
+        CHECK(u->pop_hot == 0 && ui_pop_view(u, 0).first == 0);
+        ui_key(u, VK_ESCAPE, 0);
+        Q.choice = 39, ui_frame_now(u), click_on(u, Q.drop);
+        v = ui_pop_view(u, 0);
+        CHECK(u->drop && v.first == 40 - v.shown && v.r.y >= 0 && v.r.y + v.r.h <= 700);
+        ui_mouse_move(u, v.r.x + 5, v.r.y + 30), ui_wheel(u, 100);
+        click(u, v.r.x + 5, v.r.y + 5);
+        CHECK(Q.choice == 0 && !u->drop);
         ui_destroy(u);
     }
 }

@@ -4,13 +4,16 @@ Every widget, with the code that makes it. The pictures show the two themes that
 
 New here? The [tutorial](tutorial.md) builds a small app first.
 
+**Icons come first.** A button is an icon, with its name as hover text. When no icon fits, [draw one](#icon): it is a small
+SVG file. [Text in a button](#text-in-a-button) exists for the rare case where even a good icon cannot say enough.
+
 - **Buttons and choices:** [icon button](#icon-button), [toggle](#toggle), [checkbox](#checkbox), [choice](#choice), [drop-down](#drop-down), [tabs](#tabs), [tags](#tags), [rating](#rating)
 - **Numbers:** [slider](#slider), [range](#range), [number](#number), [knob](#knob), [color slider](#color-slider), [progress](#progress), [meter](#meter)
-- **Text and icons:** [label](#label), [text box](#text-box), [icon](#icon)
-- **Lists:** [list](#list), [sorting](#sorting), [color squares](#color-squares), [tree](#tree)
-- **Menus:** [menu bar](#menu-bar), [right-click menu](#right-click-menu)
+- **Text and icons:** [label](#label), [long text](#long-text), [text box](#text-box), [icon](#icon)
+- **Lists:** [list](#list), [sorting](#sorting), [several rows](#several-rows), [your own cells](#your-own-cells), [color squares](#color-squares), [tree](#tree)
+- **Menus:** [menu bar](#menu-bar), [submenu, gray items, shortcuts](#submenu-gray-items-shortcuts), [right-click menu](#right-click-menu)
 - **Where things go:** [lines](#lines), [exact places](#exact-places)
-- **More:** [disabled](#disabled), [your own widget](#your-own-widget), [picture](#picture), [canvas](#canvas), [shortcuts](#shortcuts), [dropped files](#dropped-files), [the window](#the-window), [everything else](#everything-else)
+- **More:** [disabled](#disabled), [text in a button](#text-in-a-button), [hover text](#hover-text), [your own widget](#your-own-widget), [picture](#picture), [canvas](#canvas), [shortcuts](#shortcuts), [dropped files](#dropped-files), [closing](#closing), [the window](#the-window), [everything else](#everything-else)
 
 ## How to read the code
 
@@ -43,7 +46,7 @@ if (im_icon_button(u, IM_BELOW, "play", "Play")) play(a);
 if (im_icon_button(u, IM_RIGHT, "trash", "Delete")) a->plays = 0;
 ```
 
-True when clicked. The first text is the icon: the name of an SVG file in `ui/icons`, see [icon](#icon).
+True when clicked. The first text is the icon: the name of an SVG file in `ui/icons`, see [icon](#icon). The second is its name, shown on hover. Put the shortcut there too: `"Save (Ctrl+S)"`.
 
 ### Toggle
 
@@ -217,6 +220,16 @@ im_label(u, IM_BELOW, IM_FILL, UI_text_key, "The name of a setting");
 
 Works like `printf`. The color is one of the theme's, so it fits every theme: `UI_text`, `UI_text_dim`, `UI_text_key`, `UI_active`, `UI_good` and the others in [ui.h](../src/ui.h).
 
+### Long text
+
+<img src="widgets/text-dark.png" width="276" alt="long text, dark theme"> <img src="widgets/text-tan.png" width="276" alt="long text, tan theme">
+
+```c
+im_text(u, IM_BELOW, IM_FILL, UI_text, "This goes on in the next line, as often as it has to. The panel grows with it.");
+```
+
+Breaks between words, after `\n`, and inside a word that is longer than the line. It gets as tall as it needs, and what is below moves down. Unlike `im_label` it does not work like `printf`, so a `%` is just a `%`. In your own drawings, use `ui_text_wrapped` and `ui_text_height`.
+
 ### Text box
 
 <img src="widgets/textbox-dark.png" width="276" alt="textbox, dark theme"> <img src="widgets/textbox-tan.png" width="276" alt="textbox, tan theme">
@@ -271,6 +284,51 @@ if (im_sort(u, &a->column, &a->descending)) { /* sort your data here */ }
 
 Right after the list. Its titles become clickable, and it returns true when you should sort. The `int` is the column (-1 for unsorted), the `bool` whether it is descending.
 
+### Several rows
+
+<img src="widgets/multi-dark.png" width="276" alt="several rows, dark theme"> <img src="widgets/multi-tan.png" width="276" alt="several rows, tan theme">
+
+```c
+static const ui_column columns[] = {{"Name", 0, false}, {"Length", 70, true}};
+im_list(u, IM_BELOW, IM_FILL, 128, columns, 2, 5, sound_cell, a, &a->row);
+if (im_multi(u, a->selected)) count_selected(a);
+im_label(u, IM_BELOW, IM_FILL, UI_text_dim, "%d selected", a->count);
+```
+
+Right after the list. One `bool` for each row, which you can read and change at any time; keep the array while the list is shown. Ctrl+click adds or removes a row, Shift+click and Shift with the arrows select up to there, and Ctrl+A takes all. A right click on a selected row keeps the selection. It returns true when the user changed it, and the list's `int` is the row clicked last.
+
+### Your own cells
+
+<img src="widgets/draw_list-dark.png" width="276" alt="your own cells, dark theme"> <img src="widgets/draw_list-tan.png" width="276" alt="your own cells, tan theme">
+
+```c
+static void draw_sound(ui *u, ui_rect r, int row, int column, int state, void *data) {
+    app *a = data;
+    bool on = state & UI_SELECTED;
+    ui_rgb color = ui_rgb_of(u, on ? UI_select_text : UI_text), dim = ui_rgb_of(u, on ? UI_select_text : UI_text_dim);
+    if (column == 0) { /* the heart */
+        if (!a->loved[row]) ui_opacity(u, 0.3f);
+        ui_icon(u, "heart", (ui_rect){r.x + 6, r.y + 12, 20, 20});
+        return;
+    }
+    ui_text(u, (ui_rect){r.x, r.y + 2, r.w - 8, 20}, sounds[row], color, UI_LEFT);
+    ui_text(u, (ui_rect){r.x, r.y + 20, r.w - 8, 20}, "Recorded at the station", dim, UI_LEFT);
+}
+
+static const ui_column columns[] = {{NULL, 32, false}, {NULL, 0, false}};
+im_list(u, IM_BELOW, IM_FILL, 136, columns, 2, 5, NULL, a, &a->row);
+im_rows(u, 44, draw_sound);
+if (im_row(u) && im_column(u) == 0) a->loved[a->row] = !a->loved[a->row];
+int row, column;
+if (im_hover_cell(u, &row, &column)) im_tip(u, column == 0 ? "Love it" : sounds[row]);
+```
+
+Right after the list. `im_rows` gives this list its own row height and lets you draw the cells with the functions from [ui.h](../src/ui.h): text, icons, bars, anything. What is outside of the cell is cut off. `state` has `UI_SELECTED` and `UI_HOVERED`. With `NULL` instead of a function, only the height changes.
+
+`im_column` tells in which column the click of `im_row` was, or -1 for a key. `im_hover_cell` tells which cell is under the mouse.
+
+For lists that change while you look at them: change your rows after the calls for the list, because a click still counts in the rows the user saw. `im_show_row` scrolls to a row if it is out of view, `im_first_row` tells the first one in view, and `im_rows_added` keeps everything in its place on the screen when rows come or go above.
+
 ### Color squares
 
 <img src="widgets/swatches-dark.png" width="276" alt="swatches, dark theme"> <img src="widgets/swatches-tan.png" width="276" alt="swatches, tan theme">
@@ -320,6 +378,24 @@ im_menu_slider(u, "Stars", &ui_get_theme(u)->brightness, 0, 100);
 ```
 
 Not in a panel. An app needs a title from `ui_set_title` for its menu bar. `im_item` is true when picked. `im_tick` too, but you change the value yourself. `im_menu_slider` uses a `float`.
+
+### Submenu, gray items, shortcuts
+
+<img src="widgets/submenu-dark.png" width="276" alt="submenu, gray items, shortcuts, dark theme"> <img src="widgets/submenu-tan.png" width="276" alt="submenu, gray items, shortcuts, tan theme">
+
+```c
+im_menu(u, "File");
+if (im_item(u, "Save\tCtrl+S", "save")) save(a);
+im_disabled(u, a->plays == 0);
+if (im_item(u, "Undo\tCtrl+Z", "undo")) a->plays--;
+im_menu_line(u);
+im_submenu(u, "Rate", "heart");
+if (im_item(u, "Good", NULL)) a->stars = 3;
+if (im_item(u, "Bad", NULL)) a->stars = -3;
+im_submenu_end(u);
+```
+
+The items between `im_submenu` and `im_submenu_end` are in it. What follows a `\t` is shown at the right; the shortcut itself still needs an `im_key`. `im_disabled` makes the next item gray. All of this works in right-click menus too.
 
 ### Right-click menu
 
@@ -388,7 +464,7 @@ if (im_dialog(u, "rename", "Rename", 216, 0, UI_MODAL, 0xfbde2d, &a->renaming)) 
 
 A panel that opens when you set its `bool`, in the middle and in front. Esc and its close button set the `bool` back to false. With `UI_MODAL`, the rest of the window waits: it is darker, and no click, key, shortcut or dropped file reaches it. Use 0 instead for something like preferences, which can stay open while you work.
 
-`im_opened` is true once each time it opens. `im_focus` puts the keyboard on the widget before it: -1 selects all of a text box, and a number selects that many bytes, such as a file's name without its ending. After a modal dialog, the keyboard goes back to where it was.
+`im_opened` is true once each time it opens. `im_focus` puts the keyboard on the widget before it: -1 selects all of a text box, and a number selects that many bytes, such as a file's name without its ending. `im_focus_none` takes the keyboard away from every widget, so that shortcuts without Ctrl work again after typing. After a modal dialog, the keyboard goes back to where it was.
 
 Put your app's shortcuts before the first panel, and the dialog's own ones inside its `if`.
 
@@ -423,6 +499,28 @@ im_label(u, IM_RIGHT, IM_FILL, UI_text_dim, "Nothing to undo");
 ```
 
 `im_disabled` is for the next widget only.
+
+### Text in a button
+
+<img src="widgets/button_text-dark.png" width="276" alt="text in a button, dark theme"> <img src="widgets/button_text-tan.png" width="276" alt="text in a button, tan theme">
+
+```c
+im_button_text(u, "Play all 14");
+if (im_icon_button(u, IM_BELOW, "play", "Plays every sound in the list")) play(a);
+```
+
+Not the usual kind of button: use it only when the icon cannot say it all, such as how many files it is about to change. If the text just repeats what the icon means, leave it out. Works before `im_icon_button` and `im_toggle`, for that one only. The icon always stays, and the text can be clicked too.
+
+### Hover text
+
+<img src="widgets/tip-dark.png" width="276" alt="hover text, dark theme"> <img src="widgets/tip-tan.png" width="276" alt="hover text, tan theme">
+
+```c
+im_checkbox(u, IM_BELOW, IM_FIT, "Keep the originals", &a->autosave);
+im_tip(u, "Moves the old files into a folder of their own, so you can go back. Needs twice the space.");
+```
+
+After any widget. Shown while the mouse rests on it, in several lines if it is long. The text can be another one in every frame, for example for the [cell](#your-own-cells) under the mouse. Over a canvas, also call `im_follow_mouse` while the mouse is `over` it, so that your frame function runs when it moves.
 
 ### Your own widget
 
@@ -484,7 +582,7 @@ if (im_canvas(u, IM_BELOW, IM_FILL, 120, draw_zoomed, a, &m)) {
 im_cursor(u, m.held ? UI_MOVE : UI_HAND);
 ```
 
-Like your own widget, but it gets the whole mouse: presses, drags, double clicks, the middle button and the wheel. It returns true when one of those happened, and [im.h](../src/im.h) lists what `im_mouse` tells you. `im_cursor` sets the mouse pointer over any widget.
+Like your own widget, but it gets the whole mouse: presses, drags, double clicks, the middle button, right clicks and the wheel. `pan_x` and `pan_y` are drags with the right or middle button. It returns true when one of those happened, and [im.h](../src/im.h) lists what `im_mouse` tells you. `im_cursor` sets the mouse pointer over any widget.
 
 ### Shortcuts
 
@@ -516,12 +614,31 @@ for (const char *path; (path = im_dropped(u));) open_file(a, path);
 
 Files and folders the user drags onto the window. The text is only valid in this frame, so copy what you keep.
 
+### Closing
+
+<img src="widgets/closing-dark.png" width="276" alt="closing, dark theme"> <img src="widgets/closing-tan.png" width="276" alt="closing, tan theme">
+
+```c
+if (im_closing(u)) {
+    if (a->unsaved) a->asking = true;
+    else ui_quit(u);
+}
+if (im_dialog(u, "quit", "Quit", 240, 0, UI_MODAL, 0xff5a5a, &a->asking)) {
+    im_text(u, IM_BELOW, IM_FILL, UI_text, "Some changes are not saved yet. Quit anyway?");
+    if (im_icon_button(u, IM_BELOW, "trash", "Quit without saving")) ui_quit(u);
+    if (im_icon_button(u, IM_RIGHT, "save", "Save and quit")) save(a), ui_quit(u);
+}
+```
+
+`im_closing` is true once when the user wants to close the window, in whatever way. From the first time you call it, the window stays open until you call `ui_quit`, so call it in every frame and outside of any panel. `ui_quit` itself does not ask. When Windows shuts down, nobody is asked, so save important things as they change.
+
 ### The window
 
 | Function | What it does |
 | --- | --- |
 | `ui_set_title`, `ui_set_taskbar_title` | The name in the title bar, and another one for the taskbar |
-| `ui_set_size`, `ui_get_size` | Its size and smallest size. `ui_get_size` gives the one to remember, also while it is maximized or fullscreen |
+| `ui_set_size`, `ui_get_size` | Its size and smallest size. `ui_get_size` gives the one it has while neither maximized nor fullscreen |
+| `ui_get_place`, `ui_set_place` | Where it is, its size and whether it is maximized. Save it after `ui_run`, and give it back before the next one |
 | `ui_body` | The room for panels: without the title bar, menus and border |
 | `ui_is_maximized` | Whether it fills the screen next to the taskbar |
 | `ui_set_fullscreen`, `ui_is_fullscreen` | The whole screen, without title bar and menus |

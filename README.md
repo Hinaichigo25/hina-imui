@@ -19,6 +19,8 @@ static void frame(ui *u, double seconds, void *data) {
 ```
 
 - **One function is the whole UI.** Your variables hold the values; there are no callbacks to connect.
+- **Icons come first.** Buttons are icons, with their name on hover. Text in a button is possible, but an extra for the
+  rare case, not the standard.
 - **Widgets place themselves** with `IM_BELOW` and `IM_RIGHT`, or go exactly where you say with two numbers.
 - **Frames run only when something happens**, so an idle app uses next to no CPU.
 - **Easy to restyle.** Colors and sizes are in an `.ini` file, panel positions in another, icons are SVG files. All of
@@ -28,13 +30,23 @@ static void frame(ui *u, double seconds, void *data) {
 
 It is young (0.x): function names may still change between versions. [DESIGN.md](DESIGN.md) lists what is missing.
 
+## Made with it
+
+**AudioSimSearch** finds sounds by what is said in them, and by how the voice sounds:
+
+![A search for "a serpent in the garden" in AudioSimSearch](docs/audiosimsearch.png)
+
+**HinaViewer** is an image viewer:
+
+![Pixel art of a tree by a pond in HinaViewer](docs/hinaviewer.png)
+
 ## Use it in a project
 
 ```cmake
 include(FetchContent)
 FetchContent_Declare(hina_imui
     GIT_REPOSITORY https://github.com/Hinaichigo25/hina-imui.git
-    GIT_TAG v0.3.1)
+    GIT_TAG v0.4.0)
 FetchContent_MakeAvailable(hina_imui)
 
 target_link_libraries(myapp PRIVATE hina::imui)
@@ -61,7 +73,7 @@ The copies are refreshed at every build, so edit the originals, and save what yo
 - **An app:** change `GIT_TAG` to the new version and build. Every app picks its own moment, so a change here never
   breaks one by surprise. [CHANGELOG.md](CHANGELOG.md) says what is different.
 - **The library:** change it here, run `build.bat test`, note it in `CHANGELOG.md`, raise `VERSION` in `CMakeLists.txt`,
-  commit, then `git tag v0.3.2` and `git push origin main v0.3.2`. GitHub then tests it and
+  commit, then `git tag v0.4.1` and `git push origin main v0.4.1`. GitHub then tests it and
   puts the demo on the Releases page.
 - **Both at once:** point an app at your local copy, and every edit is in its next build:
   `cmake -B build -DFETCHCONTENT_SOURCE_DIR_HINA_IMUI=C:/path/to/hina-imui`

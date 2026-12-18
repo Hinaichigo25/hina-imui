@@ -16,9 +16,9 @@ typedef struct ui_menu ui_menu;
 
 #define UI_DIALOG 256 /* panel flag: made by im_dialog */
 enum { W_LABEL, W_ICON, W_CHECK, W_CHOICE, W_DROP, W_NUMBER, W_SLIDER, W_PROGRESS, W_TEXT, W_TAGS,
-       W_CUSTOM, W_LIST, W_TOGGLE, W_RANGE, W_KNOB, W_RATING, W_METER, W_TABS };
-enum { MI_ITEM, MI_SLIDER, MI_LINE };
-#define MENU_MAX 40
+       W_CUSTOM, W_LIST, W_TOGGLE, W_RANGE, W_KNOB, W_RATING, W_METER, W_TABS, W_PARA };
+enum { MI_ITEM, MI_SLIDER, MI_LINE, MI_SUB };
+#define MENU_MAX 64
 #define UNDO_MAX 64
 #define LINES_MAX 64
 
@@ -26,6 +26,8 @@ typedef struct menu_item {
     int kind;
     char text[128], icon[24];
     bool box, on;              /* has a tick box, and it is ticked */
+    bool off;                  /* gray */
+    int in;                    /* 0, or which item's submenu it is in, counted from 1 */
     float *num, lo, hi;
 } menu_item;
 
@@ -38,6 +40,8 @@ struct ui_w {
     int type, stick;
     ui_rect r;
     char text[1024], icon[32];
+    char *para, *tip;          /* im_text or im_button_text, im_tip: any length */
+    bool tipped;               /* im_tip was called for it in the last frame */
     ui_color color;
     bool enabled;
     const ui_rgb *colors;      /* slider track */
@@ -54,6 +58,12 @@ struct ui_w {
     const ui_column *cols;
     int ncols, rows;
     double scroll, scroll_to; /* logical px */
+    double was, was_to;       /* the same, before im_list changed them for this frame */
+    float row_h;              /* im_rows: 0 for the theme's */
+    bool own_h;               /* im_rows was called in the last frame */
+    ui_draw_cell_fn draw_cell;
+    bool *multi;              /* im_multi: one for each row */
+    int pivot, pivot_was;     /* where Shift selects from; the same before im_list moved it for this frame */
     int sort_col;
     bool sortable, sort_desc;
     const ui_node *nodes;      /* a tree is a list whose rows are the nodes in view */
@@ -101,8 +111,8 @@ typedef struct watched { char path[PATH_CAP]; FILETIME t; } watched;
 bool ui_wide(const char *utf8, WCHAR *out, int cap); /* false when it does not fit */
 bool ui_file_time(const char *path, FILETIME *t);
 
-enum { EV_NONE, EV_CHANGE, EV_SORT, EV_ITEM, EV_MOUSE, EV_KEY, EV_DROP, EV_ROW };
-enum { MOUSE_DOWN, MOUSE_UP, MOUSE_DRAG, MOUSE_DOUBLE, MOUSE_MIDDLE, MOUSE_WHEEL }; /* EV_MOUSE */
+enum { EV_NONE, EV_CHANGE, EV_SORT, EV_ITEM, EV_MOUSE, EV_KEY, EV_DROP, EV_ROW, EV_CLOSE };
+enum { MOUSE_DOWN, MOUSE_UP, MOUSE_DRAG, MOUSE_DOUBLE, MOUSE_MIDDLE, MOUSE_WHEEL, MOUSE_RIGHT, MOUSE_PAN }; /* EV_MOUSE */
 #define LATER_MAX 8
 typedef struct im_job im_job;
 struct im {                    /* im.c */
@@ -110,7 +120,8 @@ struct im {                    /* im.c */
     void *app;
     double time;               /* time no frame has had yet, while something moves or waits */
     double due;                /* how much of it im_again_in asked for, 0 for nothing */
-    int did;                   /* to a list's row: UI_ROW_ */
+    int did, did_col, did_mods; /* to a list's row: UI_ROW_, in which column or -1, with which keys held */
+    bool did_all;              /* Ctrl+A */
     bool at, opened;           /* im_place was called for the next panel; the open panel is a dialog that just opened */
     ui_rect where;
     unsigned serial;
@@ -120,9 +131,11 @@ struct im {                    /* im.c */
     ui_panel *panel;
     ui_w *last;
     ui_menu *menu;
+    int in;                    /* the open submenu, as in menu_item */
     int stick;
     bool off;
     float gap;
+    const char *words;         /* im_button_text, for the next button */
     bool fit_w, fit_h;         /* the open panel takes its size from its contents */
     struct im_flow {           /* where the next widget of the open panel goes */
         bool any, exact, grow_x, grow_y, below_grow;
@@ -133,6 +146,7 @@ struct im {                    /* im.c */
     float mouse_x, mouse_y;
     int key, key_mods;         /* EV_KEY */
     bool key_taken;            /* by an im_key */
+    bool closes;               /* im_closing was called at some time: the app decides */
     bool keys, drops, follow;  /* the last pass called im_key, im_dropped, im_follow_mouse */
     const char *const *paths;  /* EV_DROP: those not asked for yet */
     int npaths;
@@ -165,6 +179,8 @@ struct ui {
     float normal_w, normal_h;  /* size while neither maximized nor fullscreen */
     bool full;                 /* fullscreen is wanted; the window follows after the frame: */
     bool full_now, retitle, resize, accepts;
+    ui_place place;            /* the one asked for, or where the window was when it closed */
+    bool placing, start_max;   /* it is still to be put there; to be maximized when it is first shown */
     WINDOWPLACEMENT before;    /* fullscreen: to go back to */
     LONG_PTR style;
     int press, command;        /* window button held down, window button clicked */
@@ -178,6 +194,9 @@ struct ui {
     int mods;
     int part;                  /* which piece of the captured widget is held */
     float grab;
+    ui_w *pan;                 /* canvas with the right or middle button down on it */
+    bool panning;              /* that button is down, also when the canvas has gone meanwhile */
+    bool pan_middle, pan_moved;
     ui_panel *drag;
     ui_rect drag_from;
     float drag_x, drag_y;      /* where it was grabbed */
@@ -187,6 +206,9 @@ struct ui {
     struct { ui_rect r; int axis; } guide[24]; /* lines to everything the dragged panel lines up with */
     int nguides;
     ui_menu *open;             /* open menu-bar menu */
+    int sub;                   /* its open submenu, as in menu_item */
+    ui_w *open_w;              /* whose right-click menu it is */
+    int pop_first[2];          /* rows scrolled away at the top: in the menu or drop-down, in its submenu */
     ui_w *drop;                /* or open drop-down */
     ui_menu *popups[12];
     int npopups;
@@ -194,8 +216,10 @@ struct ui {
     int pop_hot, pop_drag;
     bool animate;              /* im_again was called in the last frame */
     double hover_t, blink_t, watch_t, repeat_t;
-    char tip[256];
+    char tip[2048];
+    const ui_w *tip_w;         /* the widget it belongs to */
     bool tip_on, caret_on;
+    bool quit;                 /* ui_quit was called: close without asking */
 
     watched wtheme, wlayout, wicons;
 
@@ -251,10 +275,12 @@ void ui_panel_show(ui_panel *p, bool show);
 ui_panel *ui_modal(const ui *u);             /* the open dialog that keeps input from everything else, or NULL */
 void ui_release(ui *u);                      /* ends whatever the mouse and menus are in the middle of */
 void ui_focus(ui_w *w, int bytes);
+void ui_focus_none(ui *u);
 ui_menu *ui_menu_add(ui *u, const char *title);
 ui_menu *ui_menu_popup(ui *u);               /* not in the menu bar */
 void ui_set_value(ui_w *w, double v);
 void ui_set_text(ui_w *w, const char *text);
+void ui_list_limit(ui_w *w);                 /* after its rows became fewer */
 void ui_list_rows(ui_w *w, int rows);        /* new contents: back to the top, first row selected */
 int ui_tree_node(const ui_w *w);             /* index of the selected node, -1 for none */
 void ui_tree_nodes(ui_w *w, const ui_node *nodes, int n);
@@ -264,11 +290,19 @@ bool ui_in(ui_rect r, float x, float y);
 float ui_bar_h(const ui *u);
 float ui_frame_w(const ui *u);
 void ui_drag_end(ui *u);
-ui_rect ui_pop_rect(ui *u);
+void ui_frame_done(ui *u);                   /* menus, hover text and the title bar follow what the frame changed */
+typedef struct pop_view { ui_rect r; int rows, shown, first; } pop_view;
+pop_view ui_pop_view(ui *u, int in);         /* a menu taller than the window shows a part of its rows */
+ui_rect ui_pop_rect(ui *u, int in);          /* 0: the menu or drop-down, else that submenu */
+int ui_pop_sub(const ui *u);                 /* the submenu that is open, 0 for none */
+bool ui_pop_in(const ui *u, int i, int in);  /* whether item i is in that one */
 float ui_pop_row_h(const ui *u);
 int ui_pop_count(ui *u);
 ui_rect ui_list_body(const ui_w *w);
 float ui_list_max(const ui_w *w);
+float ui_row_h(const ui_w *w);
+void ui_list_show(ui_w *w, int row, double room); /* scrolls just far enough, with this much around it */
+bool ui_list_at(const ui_w *w, float x, float y, int *row, int *col); /* false outside of its rows */
 ui_rect ui_list_thumb(const ui_w *w);
 ui_rect ui_title_button(const ui_panel *p, int i); /* 0 collapse, 1 close */
 void ui_layout_load(ui *u, ui_panel *only); /* only: just this panel, NULL for all and the window size */

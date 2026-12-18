@@ -88,13 +88,19 @@ int ui_run(ui *u);
  * Its icon is the exe's own: the first one in its resources. */
 void ui_set_taskbar_title(ui *u, const char *title); /* if it should differ from the one in the window; NULL: the same */
 void ui_set_size(ui *u, float w, float h, float min_w, float min_h); /* at the start: after ui_use_layout_file */
-void ui_get_size(const ui *u, float *w, float *h);   /* its size while neither maximized nor fullscreen: the one to remember */
+void ui_get_size(const ui *u, float *w, float *h);   /* its size while neither maximized nor fullscreen */
+/* Where it is, to remember until the next start. Give it back before ui_run, after ui_set_size: it opens there, maximized if
+ * it was. If no monitor is there any more, only the size counts. False: there has been no window, so nothing to save. */
+typedef struct ui_place { int x, y; float w, h; bool maximized; } ui_place; /* x, y: of the screen, where it is while not maximized */
+bool ui_get_place(const ui *u, ui_place *p);         /* also right after ui_run */
+void ui_set_place(ui *u, const ui_place *p);
 ui_rect ui_body(const ui *u);                         /* the room for panels: without title bar, menus and border */
 bool ui_is_maximized(const ui *u);                   /* in fullscreen: whether it was before */
 void ui_set_fullscreen(ui *u, bool on);              /* without title bar and menus. Off: exactly as it was */
 bool ui_is_fullscreen(const ui *u);
-void ui_quit(ui *u);                                 /* closes the window, so ui_run returns */
-void *ui_window(const ui *u);                        /* its HWND, for what only Windows can do. NULL while there is none */
+void ui_quit(ui *u);                                 /* closes the window, so ui_run returns. Does not ask im_closing */
+void *ui_window(const ui *u);                        /* its HWND, for what only Windows can do. NULL while there is none.
+                                                      * ui_run shows it after the first frame, and undoes a ShowWindow before that */
 
 /* ---- for tests and pictures of the app ---- */
 /* Draws one frame into a PNG without a window. */
@@ -109,8 +115,10 @@ enum { UI_TITLE_BUTTONS = 1, UI_NO_TITLE = 2,
 enum { UI_ROW_NONE, UI_ROW_CLICK, UI_ROW_DOUBLE, UI_ROW_RIGHT, UI_ROW_KEY, UI_ROW_ENTER }; /* what im_row returns */
 typedef void (*ui_draw_fn)(ui *u, ui_rect r, void *ud);
 typedef void (*ui_cell_fn)(int row, int col, char *buf, size_t cap, void *ud);
+enum { UI_SELECTED = 1, UI_HOVERED = 2 }; /* state: write with UI_select_text on a selected row */
+typedef void (*ui_draw_cell_fn)(ui *u, ui_rect r, int row, int col, int state, void *ud);
 typedef bool (*ui_swatch_fn)(int row, ui_rgb *out, void *ud);
-typedef struct ui_column { const char *title; float width; /* 0 takes the rest */ bool right; } ui_column;
+typedef struct ui_column { const char *title; float width; /* 0 takes the rest, negative hides it */ bool right; } ui_column;
 typedef struct ui_node { const char *name; int depth; const char *icon; } ui_node; /* children follow their parent */
 
 /* ---- drawing, for custom widgets ---- */
@@ -123,6 +131,8 @@ void ui_rule(ui *u, float x0, float y0, float x1, float y1, float width, ui_rgb 
 enum { UI_LEFT, UI_CENTER, UI_RIGHT };
 void ui_text(ui *u, ui_rect r, const char *s, ui_rgb c, int align);
 float ui_text_width(ui *u, const char *s);
+void ui_text_wrapped(ui *u, ui_rect r, const char *s, ui_rgb c); /* in lines as wide as r, from its top. Any length */
+float ui_text_height(ui *u, const char *s, float w);             /* of that: one row_height for each line */
 void ui_circle(ui *u, float cx, float cy, float radius, ui_rgb fill, ui_rgb line);
 void ui_icon(ui *u, const char *name, ui_rect r);
 void ui_opacity(ui *u, float a); /* 0..1, for what this widget draws from here on */
@@ -155,11 +165,14 @@ void ui_mouse_down(ui *u, float x, float y, int clicks, int mods);
 void ui_mouse_up(ui *u, float x, float y);
 void ui_mouse_right(ui *u, float x, float y);
 void ui_mouse_middle(ui *u, float x, float y);
+void ui_pan_start(ui *u, float x, float y, bool middle); /* the right or middle button goes down */
+bool ui_pan_end(ui *u, float x, float y, bool middle);   /* false: it did not move, so call ui_mouse_right for a click */
 void ui_wheel(ui *u, float notches);                 /* where the mouse was last moved to */
 void ui_set_mods(ui *u, int mods);                   /* Shift, Ctrl and Alt, for mouse moves and the wheel */
 void ui_drop(ui *u, const char *const *paths, int n);
 bool ui_key(ui *u, int vk, int mods);
 void ui_type(ui *u, const wchar_t *s);               /* committed text */
+bool ui_close(ui *u);                                /* the window's close button. False: the app was asked, and decides */
 void ui_compose(ui *u, const wchar_t *s, int caret); /* unfinished IME text, "" to end */
 void ui_tick(ui *u, double seconds);                 /* caret, tooltips, scrolling, file watching */
 ui_rect ui_where(const ui_w *w);                     /* position inside the main window */
