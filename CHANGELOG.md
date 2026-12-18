@@ -2,6 +2,11 @@
 
 The middle number goes up when an app may have to change its code, the last one when it does not.
 
+## 0.3.1
+
+- The rainbow in sliders and progress bars is made of solid blocks: `rainbow_steps` in the theme file, 0 for the old
+  smooth blend.
+
 ## 0.3.0
 
 - Icon outlines adapt: light or dark, whichever stands out against what is behind the icon and between its parts. They are

@@ -31,7 +31,8 @@ Transforms, groups with their own colors, gradients and text are ignored, so fla
   Windows frame shows. Moving, edge resizing and Win+arrow keys still work, because the OS window keeps its normal style.
 - Buttons are always icons, with a name on hover. There is no text button. Words are for checkboxes, lists and menus.
 - One rainbow everywhere, violet for quiet to red for loud: slider tracks, the player's bars, Rainbow stars. Its seven
-  colors are in the theme file. A slider is one piece: its own track fills up. Color sliders show the colors they give.
+  colors are in the theme file. Sliders and progress bars show it in solid blocks, `rainbow_steps` of them. A slider is
+  one piece: its own track fills up. Color sliders show the colors they give, so those stay smooth.
 - Options are square boxes with a check mark. "Pick one" is a row of joined icon buttons with one pressed.
 - Backgrounds: Stars, Rainbow stars, Constellations, Grid, Horizon, Plain, plus brightness. They never move.
 - Font: VT323 at 18 px, with BIZ UDPGothic at 12 px for Japanese. Both are stored in `ui/fonts`.

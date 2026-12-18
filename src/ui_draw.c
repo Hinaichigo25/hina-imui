@@ -728,6 +728,16 @@ static void draw_track(ui *u, ui_rect r, const ui_rgb *colors, int n, float from
     ui_rgb heat[7];
     D2D1_GRADIENT_STOP gs[16];
     ui_rect in = inset(r, u->th.line + 1), fl = in;
+    int steps = (int)u->th.rainbow_steps;
+    if (!colors && steps > 1) { /* the rainbow in solid blocks */
+        ui_fill(u, r, C(u, UI_field));
+        for (int i = 0; i < steps; i++) {
+            float a = fmaxf(from, (float)i / (float)steps), b = fminf(to, (float)(i + 1) / (float)steps);
+            if (b > a) ui_fill(u, (ui_rect){in.x + in.w * a, in.y, in.w * (b - a), in.h}, ui_heat(u, (float)i / (float)(steps - 1)));
+        }
+        ui_frame(u, r, C(u, UI_edge));
+        return;
+    }
     if (!colors) {
         for (int i = 0; i < 7; i++) heat[i] = u->th.c[UI_violet - i];
         colors = heat, n = 7;

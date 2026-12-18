@@ -35,7 +35,7 @@ typedef struct ui_rect { float x, y, w, h; } ui_rect;
     X(red) X(orange) X(yellow) X(green) X(cyan) X(blue) X(violet) /* the rainbow, loud to quiet */
 #define UI_SIZES(X) \
     X(font_size, 18, 8, 64) X(row_height, 20, 10, 80) X(title_height, 18, 10, 64) X(line, 1, 1, 6) \
-    X(icon_shade, 70, 0, 100) X(grid, 6, 1, 64) X(gap, 24, 0, 64) X(frame, 5, 0, 24) X(button, 32, 16, 96) X(icon, 24, 8, 96) X(scrollbar, 14, 8, 40) X(shadow, 0, 0, 16)
+    X(icon_shade, 70, 0, 100) X(rainbow_steps, 10, 0, 64) X(grid, 6, 1, 64) X(gap, 24, 0, 64) X(frame, 5, 0, 24) X(button, 32, 16, 96) X(icon, 24, 8, 96) X(scrollbar, 14, 8, 40) X(shadow, 0, 0, 16)
 
 typedef enum ui_color {
 #define X(n) UI_##n,

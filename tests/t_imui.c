@@ -84,12 +84,12 @@ CTEST_SUITE("theme files") {
         memset(&b, 0, sizeof b);
         ui_theme_parse(&b, slurp(THEME));
         for (int i = 0; i < UI_COLOR_COUNT; i++) CHECK_EQ_INT(a.c[i], b.c[i]);
-        CHECK(a.icon_shade == b.icon_shade);
+        CHECK(a.icon_shade == b.icon_shade && a.rainbow_steps == b.rainbow_steps);
     }
     CTEST("every key in the dark theme is understood") {
         ui_theme t;
         ui_theme_default(&t);
-        CHECK_EQ_INT(ui_theme_parse(&t, slurp(THEME)), UI_COLOR_COUNT + 12 + 3);
+        CHECK_EQ_INT(ui_theme_parse(&t, slurp(THEME)), UI_COLOR_COUNT + 13 + 3);
         CHECK_EQ_INT((int)t.c[UI_window], 0x281339);
         CHECK_EQ_INT((int)t.font_size, 18);
     }
