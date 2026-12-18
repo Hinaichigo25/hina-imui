@@ -44,8 +44,14 @@ hina_imui_files(myapp)        # fonts, icons and themes, in a "ui" folder next t
 With Visual Studio, a window app (`WIN32`) that starts at `main` also needs
 `target_link_options(myapp PRIVATE /ENTRY:mainCRTStartup)`.
 
-[starter](starter) is a complete small app to copy. [src/im.h](src/im.h) explains every function, and
-[demo/demo.c](demo/demo.c) shows every widget.
+## Learn it
+
+- **[Your first app](docs/tutorial.md):** a small dice app in six steps.
+- **[Widgets](docs/widgets.md):** a picture and the code for every widget.
+- [starter](starter) is a complete small app to copy, and [demo/demo.c](demo/demo.c) a bigger one to look around in.
+- [src/im.h](src/im.h) has every function with its exact parameters.
+
+## Your app's files
 
 `hina_imui_files(myapp some/folder)` also copies your own files on top: more icons, a `layout.ini`, or a changed theme.
 The copies are refreshed at every build, so edit the originals, and save what your users change somewhere else.

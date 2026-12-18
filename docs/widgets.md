@@ -1,0 +1,416 @@
+# Widgets
+
+Every widget, with the code that makes it. The pictures show the two themes that come with the library.
+
+New here? The [tutorial](tutorial.md) builds a small app first.
+
+- **Buttons and choices:** [icon button](#icon-button), [toggle](#toggle), [checkbox](#checkbox), [choice](#choice), [drop-down](#drop-down), [tabs](#tabs), [tags](#tags), [rating](#rating)
+- **Numbers:** [slider](#slider), [range](#range), [number](#number), [knob](#knob), [color slider](#color-slider), [progress](#progress), [meter](#meter)
+- **Text and icons:** [label](#label), [text box](#text-box), [icon](#icon)
+- **Lists:** [list](#list), [sorting](#sorting), [color squares](#color-squares), [tree](#tree)
+- **Menus:** [menu bar](#menu-bar), [right-click menu](#right-click-menu)
+- **Where things go:** [lines](#lines), [exact places](#exact-places)
+- **More:** [disabled](#disabled), [your own widget](#your-own-widget), [everything else](#everything-else)
+
+## How to read the code
+
+All of it goes inside a panel, in the function that is your whole UI. `a` points to your own data, where every value lives:
+
+```c
+typedef struct app { double volume; bool loop; } app;
+
+static void frame(ui *u, double seconds, void *data) {
+    app *a = data;
+    if (!im_panel(u, "sound", "Sound", 252, 0, UI_TITLE_BUTTONS, 0xff5a5a)) return;
+    /* widgets */
+}
+```
+
+- A widget **shows** the variable you give it, **writes** to it when the user changes it, and **returns true** in that
+  one call. If the value is all you need, ignore what it returns.
+- `IM_BELOW`, `IM_RIGHT`, `IM_FILL` and negative widths are explained under [lines](#lines).
+- The last text of a button, slider, range or knob is its name, shown while the mouse rests on it. `NULL` for none.
+- Arrays of names, icons and columns are not copied, so make them `static`.
+
+## Buttons and choices
+
+### Icon button
+
+<img src="widgets/icon_button-dark.png" width="276" alt="icon button, dark theme"> <img src="widgets/icon_button-tan.png" width="276" alt="icon button, tan theme">
+
+```c
+if (im_icon_button(u, IM_BELOW, "play", "Play")) play(a);
+if (im_icon_button(u, IM_RIGHT, "trash", "Delete")) a->plays = 0;
+```
+
+True when clicked. The first text is the icon: the name of an SVG file in `ui/icons`, see [icon](#icon).
+
+### Toggle
+
+<img src="widgets/toggle-dark.png" width="276" alt="toggle, dark theme"> <img src="widgets/toggle-tan.png" width="276" alt="toggle, tan theme">
+
+```c
+im_toggle(u, IM_BELOW, "loop", "Repeat", &a->loop);
+im_label(u, IM_RIGHT, IM_FILL, UI_text_dim, a->loop ? "Repeating" : "Playing once");
+```
+
+`bool`. A button that stays pressed.
+
+### Checkbox
+
+<img src="widgets/checkbox-dark.png" width="276" alt="checkbox, dark theme"> <img src="widgets/checkbox-tan.png" width="276" alt="checkbox, tan theme">
+
+```c
+im_checkbox(u, IM_BELOW, IM_FIT, "Save automatically", &a->autosave);
+im_checkbox(u, IM_BELOW, IM_FIT, "Show the waveform", &a->waveform);
+```
+
+`bool`. `IM_FIT` makes it as wide as its text, and the text can be clicked too.
+
+### Choice
+
+<img src="widgets/choice-dark.png" width="276" alt="choice, dark theme"> <img src="widgets/choice-tan.png" width="276" alt="choice, tan theme">
+
+```c
+static const char *const icons[] = {"brush", "line", "fill"}, *const tips[] = {"Brush", "Line", "Fill"};
+im_choice(u, IM_BELOW, icons, tips, 3, &a->tool);
+```
+
+`int`, counted from 0. Joined buttons with one pressed, for two to about six choices.
+
+### Drop-down
+
+<img src="widgets/dropdown-dark.png" width="276" alt="dropdown, dark theme"> <img src="widgets/dropdown-tan.png" width="276" alt="dropdown, tan theme">
+
+```c
+static const char *const sizes[] = {"Small model", "Medium model", "Large model"};
+im_label(u, IM_BELOW, 50, UI_text_key, "Model");
+im_dropdown(u, IM_RIGHT, IM_FILL, sizes, 3, &a->model);
+```
+
+`int`, counted from 0. For longer lists of choices, or ones without a good icon.
+
+### Tabs
+
+<img src="widgets/tabs-dark.png" width="276" alt="tabs, dark theme"> <img src="widgets/tabs-tan.png" width="276" alt="tabs, tan theme">
+
+```c
+static const char *const icons[] = {"search", "heart"}, *const names[] = {"Results", "Favorites"};
+im_tabs(u, IM_BELOW, IM_FILL, icons, names, 2, &a->tab);
+im_label(u, IM_BELOW, IM_FILL, UI_text, a->tab == 0 ? "12 sounds found" : "Nothing here yet");
+```
+
+`int`, counted from 0. It only draws the tabs: you decide what to show below them. Pass `NULL` instead of `icons` for text only.
+
+### Tags
+
+<img src="widgets/tags-dark.png" width="276" alt="tags, dark theme"> <img src="widgets/tags-tan.png" width="276" alt="tags, tan theme">
+
+```c
+static const char *const names[] = {"bell", "metal", "station", "short", "loud", "voice"};
+im_tags(u, IM_BELOW, IM_FILL, names, 6, &a->tag);
+```
+
+`int`, counted from 0, or -1 for none. Clicking the chosen tag again turns it off. At most 32.
+
+### Rating
+
+<img src="widgets/rating-dark.png" width="276" alt="rating, dark theme"> <img src="widgets/rating-tan.png" width="276" alt="rating, tan theme">
+
+```c
+im_rating(u, IM_BELOW, &a->stars);
+```
+
+`int` from -3 to 3.
+
+## Numbers
+
+### Slider
+
+<img src="widgets/slider-dark.png" width="276" alt="slider, dark theme"> <img src="widgets/slider-tan.png" width="276" alt="slider, tan theme">
+
+```c
+im_icon(u, IM_BELOW, 24, "volume");
+im_slider(u, IM_RIGHT, -36, &a->volume, 0, 100, "Volume");
+im_label(u, IM_RIGHT, 30, UI_text, "%.0f", a->volume);
+```
+
+`double`, between the two numbers. For whole numbers, round it where you use it.
+
+### Range
+
+<img src="widgets/range-dark.png" width="276" alt="range, dark theme"> <img src="widgets/range-tan.png" width="276" alt="range, tan theme">
+
+```c
+im_label(u, IM_BELOW, IM_FILL, UI_text, "%.0f to %.0f seconds", a->shortest, a->longest);
+im_range(u, IM_BELOW, IM_FILL, &a->shortest, &a->longest, 0, 240, "Length");
+```
+
+Two `double`s, the low and the high end. They cannot pass each other.
+
+### Number
+
+<img src="widgets/number-dark.png" width="276" alt="number, dark theme"> <img src="widgets/number-tan.png" width="276" alt="number, tan theme">
+
+```c
+im_label(u, IM_BELOW, 100, UI_text_key, "Max results");
+im_number(u, IM_RIGHT, 80, &a->results, 1, 500, 1);
+```
+
+`double`. The last three numbers are the lowest, the highest, and the step. The mouse wheel and the arrow keys work too.
+
+### Knob
+
+<img src="widgets/knob-dark.png" width="276" alt="knob, dark theme"> <img src="widgets/knob-tan.png" width="276" alt="knob, tan theme">
+
+```c
+im_knob(u, IM_BELOW, 54, &a->bass, -12, 12, "Bass");
+im_label(u, IM_RIGHT, IM_FILL, UI_text_dim, "Bass %+.0f", a->bass);
+```
+
+`double`. Drag up or right, or use the mouse wheel. A double click goes back to the value it started with. If the range goes below 0, it lights up from 0.
+
+### Color slider
+
+<img src="widgets/color_slider-dark.png" width="276" alt="color slider, dark theme"> <img src="widgets/color_slider-tan.png" width="276" alt="color slider, tan theme">
+
+```c
+static const ui_rgb hues[] = {0xff0000, 0xffff00, 0x00ff00, 0x00ffff, 0x0000ff, 0xff00ff, 0xff0000};
+im_color_slider(u, IM_BELOW, IM_FILL, &a->hue, 0, 360, "Hue", hues, 7);
+```
+
+A slider that shows colors of your choice, spread evenly over its length (2 to 16 of them).
+
+### Progress
+
+<img src="widgets/progress-dark.png" width="276" alt="progress, dark theme"> <img src="widgets/progress-tan.png" width="276" alt="progress, tan theme">
+
+```c
+im_progress(u, IM_BELOW, -46, a->done);
+im_label(u, IM_RIGHT, 40, UI_text_dim, "%.0f%%", a->done * 100);
+```
+
+From 0 to 1. Nothing to click.
+
+### Meter
+
+<img src="widgets/meter-dark.png" width="276" alt="meter, dark theme"> <img src="widgets/meter-tan.png" width="276" alt="meter, tan theme">
+
+```c
+im_meter(u, IM_BELOW, IM_FILL, 16, a->level);
+im_meter(u, IM_BELOW, 16, 80, a->level);
+```
+
+A level from 0 to 1, with a mark that stays at the peak for a moment. Upright when it is taller than wide.
+
+## Text and icons
+
+### Label
+
+<img src="widgets/label-dark.png" width="276" alt="label, dark theme"> <img src="widgets/label-tan.png" width="276" alt="label, tan theme">
+
+```c
+im_label(u, IM_BELOW, IM_FILL, UI_text, "Played %d times", a->plays);
+im_label(u, IM_BELOW, IM_FILL, UI_text_dim, "A hint, less bright");
+im_label(u, IM_BELOW, IM_FILL, UI_text_key, "The name of a setting");
+```
+
+Works like `printf`. The color is one of the theme's, so it fits every theme: `UI_text`, `UI_text_dim`, `UI_text_key`, `UI_active`, `UI_good` and the others in [ui.h](../src/ui.h).
+
+### Text box
+
+<img src="widgets/textbox-dark.png" width="276" alt="textbox, dark theme"> <img src="widgets/textbox-tan.png" width="276" alt="textbox, tan theme">
+
+```c
+im_textbox(u, IM_BELOW, IM_FILL, a->search, sizeof a->search, "Search sounds");
+```
+
+A `char` array, as UTF-8. The last text is a hint, shown while it is empty. One line, with selection, undo, copy and paste, and Japanese input.
+
+### Icon
+
+<img src="widgets/icons-dark.png" width="276" alt="icons, dark theme"> <img src="widgets/icons-tan.png" width="276" alt="icons, tan theme">
+
+```c
+im_icon(u, IM_BELOW, 24, "volume");
+```
+
+The number is the size. These are the icons that come with the library. To add one, put an SVG file in your app's own `ui/icons` folder and use its file name: the [tutorial](tutorial.md#2-a-button) does it.
+
+## Lists
+
+### List
+
+<img src="widgets/list-dark.png" width="276" alt="list, dark theme"> <img src="widgets/list-tan.png" width="276" alt="list, tan theme">
+
+```c
+static void sound_cell(int row, int column, char *text, size_t size, void *data) {
+    (void)data; /* the pointer given to im_list */
+    if (column == 0) snprintf(text, size, "%s", sounds[row]);
+    else snprintf(text, size, "0:%02d", 4 + 9 * row);
+}
+
+static const ui_column columns[] = {{"Name", 0, false}, {"Length", 70, true}};
+im_list(u, IM_BELOW, IM_FILL, 128, columns, 2, 5, sound_cell, a, &a->row);
+```
+
+The `int` is the selected row, counted from 0. Your function writes the text of one cell, and is only asked for rows in view, so a million rows are fine. A column with width 0 takes the room that is left, and `true` puts its text on the right. After changing the contents, set the row to `IM_TOP` to scroll back up and select the first one.
+
+### Sorting
+
+<img src="widgets/list_sort-dark.png" width="276" alt="list sort, dark theme"> <img src="widgets/list_sort-tan.png" width="276" alt="list sort, tan theme">
+
+```c
+static const ui_column columns[] = {{"Name", 0, false}, {"Length", 70, true}};
+im_list(u, IM_BELOW, IM_FILL, 128, columns, 2, 5, sound_cell, a, &a->row);
+if (im_sort(u, &a->column, &a->descending)) { /* sort your data here */ }
+```
+
+Right after the list. Its titles become clickable, and it returns true when you should sort. The `int` is the column (-1 for unsorted), the `bool` whether it is descending.
+
+### Color squares
+
+<img src="widgets/swatches-dark.png" width="276" alt="swatches, dark theme"> <img src="widgets/swatches-tan.png" width="276" alt="swatches, tan theme">
+
+```c
+static void color_cell(int row, int column, char *text, size_t size, void *data) {
+    (void)column, (void)data;
+    snprintf(text, size, "#%06x", (unsigned)colors[row]);
+}
+
+static bool color_square(int row, ui_rgb *color, void *data) {
+    (void)data;
+    *color = colors[row];
+    return true; /* false: no square in this row */
+}
+
+static const ui_column columns[] = {{NULL, 0, false}};
+im_list(u, IM_BELOW, IM_FILL, 88, columns, 1, 4, color_cell, a, &a->color);
+im_swatches(u, color_square);
+```
+
+Right after the list. Your function gives each row its color.
+
+### Tree
+
+<img src="widgets/tree-dark.png" width="276" alt="tree, dark theme"> <img src="widgets/tree-tan.png" width="276" alt="tree, tan theme">
+
+```c
+static const ui_node folders[] = {{"Sounds", 0, "open"}, {"Bells", 1, "open"}, {"Street", 1, "open"}, {"Recordings", 0, "record"}};
+im_tree(u, IM_BELOW, IM_FILL, 108, folders, 4, &a->folder);
+```
+
+The `int` is the selected entry of your array. The number in each entry is its depth, and what is inside a folder follows it. The icon can be `NULL`.
+
+## Menus
+
+### Menu bar
+
+<img src="widgets/menu-dark.png" width="276" alt="menu, dark theme"> <img src="widgets/menu-tan.png" width="276" alt="menu, tan theme">
+
+```c
+im_menu(u, "Sound");
+if (im_item(u, "Play", "play")) play(a);
+if (im_tick(u, "Repeat", a->loop)) a->loop = !a->loop;
+im_menu_line(u);
+im_menu_slider(u, "Stars", &ui_get_theme(u)->brightness, 0, 100);
+```
+
+Not in a panel. An app needs a title from `ui_set_title` for its menu bar. `im_item` is true when picked. `im_tick` too, but you change the value yourself. `im_menu_slider` uses a `float`.
+
+### Right-click menu
+
+<img src="widgets/popup-dark.png" width="276" alt="popup, dark theme"> <img src="widgets/popup-tan.png" width="276" alt="popup, tan theme">
+
+```c
+static const ui_column columns[] = {{"Name", 0, false}, {"Length", 70, true}};
+im_list(u, IM_BELOW, IM_FILL, 128, columns, 2, 5, sound_cell, a, &a->row);
+im_popup(u);
+if (im_item(u, "Play", "play")) play(a);
+if (im_item(u, "Love it", "heart")) a->stars = 3;
+```
+
+`im_popup` goes right after any widget, and the items after it are that widget's right-click menu. A right click on a list also selects the row.
+
+## Where things go
+
+### Lines
+
+<img src="widgets/lines-dark.png" width="276" alt="lines, dark theme"> <img src="widgets/lines-tan.png" width="276" alt="lines, tan theme">
+
+```c
+im_label(u, IM_BELOW, 60, UI_text_key, "Volume");
+im_slider(u, IM_RIGHT, IM_FILL, &a->volume, 0, 100, NULL);
+im_gap(u, 12);
+im_label(u, IM_BELOW, 60, UI_text_key, "Find");
+im_textbox(u, IM_RIGHT, -38, a->search, sizeof a->search, "Name");
+im_icon_button(u, IM_RIGHT, "search", "Search");
+```
+
+- `IM_BELOW` starts a new line, `IM_RIGHT` continues it. Both replace `x, y`.
+- For a width or height, `IM_FILL` goes up to the panel's edge, also when the user resizes the panel. A negative number does
+  the same but leaves that much room: here, the text box leaves 38 for the button after it.
+- `IM_FIT` is as wide as the text, for labels and checkboxes.
+- `im_gap` adds room before the next widget.
+- A panel whose width or height is 0 fits what is in it.
+
+### Exact places
+
+<img src="widgets/exact-dark.png" width="276" alt="exact, dark theme"> <img src="widgets/exact-tan.png" width="276" alt="exact, tan theme">
+
+```c
+im_knob(u, 12, 12, 54, &a->bass, -12, 12, "Bass");
+im_icon_button(u, 84, 12, "play", "Play");
+im_stick(u, UI_GROW_X);
+im_slider(u, 84, 50, 156, &a->volume, 0, 100, "Volume");
+```
+
+Two numbers instead: from the panel's left edge, and from below its title. `im_stick` says what the next widget does when the panel is resized: `UI_GROW_X`, `UI_GROW_Y`, `UI_STICK_RIGHT` and `UI_STICK_BOTTOM`, joined with `|`.
+
+## More
+
+### Disabled
+
+<img src="widgets/disabled-dark.png" width="276" alt="disabled, dark theme"> <img src="widgets/disabled-tan.png" width="276" alt="disabled, tan theme">
+
+```c
+im_disabled(u, a->plays == 0);
+if (im_icon_button(u, IM_BELOW, "undo", "Undo")) a->plays--;
+im_label(u, IM_RIGHT, IM_FILL, UI_text_dim, "Nothing to undo");
+```
+
+`im_disabled` is for the next widget only.
+
+### Your own widget
+
+<img src="widgets/custom-dark.png" width="276" alt="custom, dark theme"> <img src="widgets/custom-tan.png" width="276" alt="custom, tan theme">
+
+```c
+static void draw_wave(ui *u, ui_rect r, void *data) {
+    app *a = data;
+    ui_fill(u, r, ui_rgb_of(u, UI_field));
+    for (int i = 0; i < (int)r.w / 4; i++) {
+        float loud = (float)((i * 37 + i * i * 11) % 100) / 100, h = 4 + loud * (r.h - 8);
+        bool played = (double)i * 4 < a->position * (double)r.w;
+        ui_fill(u, (ui_rect){r.x + (float)i * 4, r.y + (r.h - h) / 2, 3, h}, played ? ui_heat(u, loud) : ui_rgb_of(u, UI_outline));
+    }
+}
+
+im_custom(u, IM_BELOW, IM_FILL, 50, draw_wave, a, &a->position);
+```
+
+Your function draws inside the rectangle with `ui_fill`, `ui_rule`, `ui_text`, `ui_icon` and the others in [ui.h](../src/ui.h). The `double` is where the user clicked or dragged, from 0 at the left to 1. Pass `NULL` instead if it cannot be clicked. For something that moves, call `im_again` in every frame while it does.
+
+### Everything else
+
+| Function | What it does |
+| --- | --- |
+| `im_panel` | Starts a panel: its id, title, width, height, `UI_TITLE_BUTTONS`, `UI_NO_TITLE` or 0, and the color of its square. False while it is closed or collapsed: skip its widgets |
+| `im_is_open`, `im_open` | Whether a panel is open; opens or closes it |
+| `im_start` | Says which function is your UI, once, before `ui_run` |
+| `im_again` | Something is moving: run another frame soon |
+| `im_job_start`, `im_job_done`, `im_job_progress`, `im_job_stop`, `im_job_stopping`, `im_job_report` | Slow work on another thread: [step 6](tutorial.md#6-slow-work) of the tutorial |
+| `im_wake` | From a thread of your own: run a frame soon |
+| `im_last`, `im_panel_where` | For tests: the widget just called, and where a panel is |
+
+[im.h](../src/im.h) has every function with its exact parameters.

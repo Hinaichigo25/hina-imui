@@ -2,6 +2,7 @@
 rem build.bat         builds the widget demo and starts it
 rem build.bat only    just builds it
 rem build.bat test    builds and runs the tests
+rem build.bat docs    the same, and draws the pictures in docs again
 rem Needs CMake, Ninja and MinGW-w64 gcc on PATH (Qt's copy of MinGW is used if it is there).
 setlocal
 set "ROOT=%~dp0."
@@ -12,6 +13,8 @@ cmake -S "%ROOT%" -B "%OUT%" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPI
 if errorlevel 1 exit /b 1
 :build
 if /i "%~1"=="test" goto test
+if /i "%~1"=="docs" set "IMUI_DOCS_OUT=%ROOT%\docs"
+if /i "%~1"=="docs" goto test
 cmake --build "%OUT%" --target imui_demo
 if errorlevel 1 (
     echo If the demo is still open, close it and try again.
@@ -20,7 +23,7 @@ if errorlevel 1 (
 if /i not "%~1"=="only" start "" "%ROOT%\bin\imui_demo.exe"
 exit /b 0
 :test
-cmake --build "%OUT%" --target t_imui
+cmake --build "%OUT%"
 if errorlevel 1 exit /b 1
 ctest --test-dir "%OUT%" --output-on-failure
 exit /b %ERRORLEVEL%

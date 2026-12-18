@@ -2,6 +2,10 @@
 
 The middle number goes up when an app may have to change its code, the last one when it does not.
 
+## Not released yet
+
+- New pages: [your first app](docs/tutorial.md) in six steps, and [every widget](docs/widgets.md) with a picture and its code.
+
 ## 0.3.1
 
 - The rainbow in sliders and progress bars is made of solid blocks: `rainbow_steps` in the theme file, 0 for the old

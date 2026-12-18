@@ -91,7 +91,12 @@ Widgets so far:
 
 ## Checking it
 
-[tests/t_imui.c](tests/t_imui.c) covers input, text editing, files and drawing without a window. Pictures and speed:
+[tests/t_imui.c](tests/t_imui.c) covers input, text editing, files and drawing without a window.
+[tests/t_docs.c](tests/t_docs.c) checks that the code in [docs](docs) is real: every example there is compiled from
+`docs/widgets.c` or `docs/tutorial/step*.c`, and every function in `im.h` has to be on one of the two pages. After changing
+the look or an example, `build.bat docs` draws the pictures again.
+
+Pictures and speed of the demo:
 
 ```bat
 bin\imui_demo.exe --shot shot.png --scale 1.5 --background grid
