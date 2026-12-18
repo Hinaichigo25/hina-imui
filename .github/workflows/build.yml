@@ -1,0 +1,57 @@
+# Builds and tests every push with both compilers. Pushing a version tag also puts a ready-to-run demo on the Releases page.
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  visual-studio:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+      - run: cmake --build build --config Release
+      - run: ctest --test-dir build -C Release --output-on-failure
+      - name: The starter app builds with this version
+        run: |
+          cmake -S starter -B build-starter "-DFETCHCONTENT_SOURCE_DIR_HINA_IMUI=$pwd"
+          cmake --build build-starter --config Release
+      - name: Pack the demo
+        run: |
+          mkdir pack/hina-imui-demo
+          copy bin/Release/imui_demo.exe, LICENSE pack/hina-imui-demo
+          copy -Recurse ui pack/hina-imui-demo/ui
+          copy demo/layout.ini pack/hina-imui-demo/ui
+          pack/hina-imui-demo/imui_demo.exe --shot "$pwd/pack/shot.png" | Out-Null
+          if (-not (Test-Path pack/shot.png)) { throw "the packed demo did not draw" }
+          Compress-Archive pack/hina-imui-demo hina-imui-demo.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hina-imui-demo
+          path: hina-imui-demo.zip
+
+  gcc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc
+      - run: cmake --build build
+      - run: ctest --test-dir build --output-on-failure
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [visual-studio, gcc]
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: hina-imui-demo
+      - run: gh release create ${{ github.ref_name }} hina-imui-demo.zip --repo ${{ github.repository }} --title "${{ github.ref_name }}" --notes "Unzip hina-imui-demo.zip and start imui_demo.exe. What changed is in CHANGELOG.md."
+        env:
+          GH_TOKEN: ${{ github.token }}

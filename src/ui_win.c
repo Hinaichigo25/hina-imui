@@ -6,7 +6,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <wincodec.h>
 #include <windowsx.h>
 
 static D2D1_RENDER_TARGET_PROPERTIES target_props(void) {
@@ -28,10 +27,10 @@ static bool make_target(ui *u, bool vsync) {
     h.hwnd = u->hwnd;
     h.pixelSize.width = (UINT32)r.right, h.pixelSize.height = (UINT32)r.bottom;
     h.presentOptions = vsync ? D2D1_PRESENT_OPTIONS_NONE : D2D1_PRESENT_OPTIONS_IMMEDIATELY;
-    return SUCCEEDED(ID2D1Factory_CreateHwndRenderTarget(u->d2d, &p, &h, &u->hrt));
+    return SUCCEEDED(d2_CreateHwndRenderTarget(u->d2d, &p, &h, &u->hrt));
 }
 static void drop_target(ui *u) {
-    if (u->hrt) ID2D1HwndRenderTarget_Release(u->hrt);
+    if (u->hrt) IUnknown_Release((IUnknown *)u->hrt);
     u->hrt = NULL;
 }
 static ULONGLONG drawn; /* when the window was last painted */
@@ -40,10 +39,10 @@ static void paint(ui *u) {
     if (!u->hrt && !make_target(u, true)) return;
     ui_frame_now(u);
     u->dirty = false;
-    ID2D1HwndRenderTarget_BeginDraw(u->hrt);
+    d2_BeginDraw((ID2D1RenderTarget *)u->hrt);
     ui_paint(u, (ID2D1RenderTarget *)u->hrt);
     /* the graphics device can vanish (driver update, remote desktop): start again with a new one */
-    if (ID2D1HwndRenderTarget_EndDraw(u->hrt, NULL, NULL) == (HRESULT)D2DERR_RECREATE_TARGET) drop_target(u), u->dirty = true;
+    if (d2_EndDraw((ID2D1RenderTarget *)u->hrt, NULL, NULL) == (HRESULT)D2DERR_RECREATE_TARGET) drop_target(u), u->dirty = true;
 }
 
 static int mods(void) {
@@ -133,7 +132,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (wp == SIZE_MINIMIZED) return 0;
         if (u->hrt) {
             D2D1_SIZE_U s = {LOWORD(lp), HIWORD(lp)};
-            if (FAILED(ID2D1HwndRenderTarget_Resize(u->hrt, &s))) drop_target(u);
+            if (FAILED(d2_Resize(u->hrt, &s))) drop_target(u);
         }
         u->maximized = wp == SIZE_MAXIMIZED;
         fit(u, h);
@@ -269,7 +268,7 @@ static bool open_window(ui *u) {
 }
 enum { STILL, ANIMATED, SCROLLING };
 static int moving(const ui *u) {
-    if (IsIconic(u->hwnd) || (u->hrt && ID2D1HwndRenderTarget_CheckWindowState(u->hrt) & D2D1_WINDOW_STATE_OCCLUDED)) return STILL;
+    if (IsIconic(u->hwnd) || (u->hrt && d2_CheckWindowState(u->hrt) & D2D1_WINDOW_STATE_OCCLUDED)) return STILL;
     for (int i = 0; i < u->npanels; i++)
         for (const ui_w *w = u->panels[i]->first; w; w = w->next)
             if (w->type == W_LIST && w->scroll != w->scroll_to) return SCROLLING;
@@ -359,12 +358,12 @@ bool ui_shot(ui *u, const char *path, int W, int H, float scale) {
     ui_resize(u, (float)W / scale, (float)H / scale);
     if (SUCCEEDED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)&wf)) &&
         SUCCEEDED(IWICImagingFactory_CreateBitmap(wf, (UINT)W, (UINT)H, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bm)) &&
-        SUCCEEDED(ID2D1Factory_CreateWicBitmapRenderTarget(u->d2d, bm, &p, &rt))) {
+        SUCCEEDED(d2_CreateWicBitmapRenderTarget(u->d2d, bm, &p, &rt))) {
         ui_tick(u, 0);
         ui_frame_now(u);
-        ID2D1RenderTarget_BeginDraw(rt);
+        d2_BeginDraw(rt);
         ui_paint(u, rt);
-        ok = SUCCEEDED(ID2D1RenderTarget_EndDraw(rt, NULL, NULL)) && SUCCEEDED(IWICImagingFactory_CreateStream(wf, &st)) &&
+        ok = SUCCEEDED(d2_EndDraw(rt, NULL, NULL)) && SUCCEEDED(IWICImagingFactory_CreateStream(wf, &st)) &&
              SUCCEEDED(IWICStream_InitializeFromFilename(st, wp, GENERIC_WRITE)) &&
              SUCCEEDED(IWICImagingFactory_CreateEncoder(wf, &GUID_ContainerFormatPng, NULL, &en)) &&
              SUCCEEDED(IWICBitmapEncoder_Initialize(en, (IStream *)st, WICBitmapEncoderNoCache)) &&
@@ -375,7 +374,7 @@ bool ui_shot(ui *u, const char *path, int W, int H, float scale) {
     if (fr) IWICBitmapFrameEncode_Release(fr);
     if (en) IWICBitmapEncoder_Release(en);
     if (st) IWICStream_Release(st);
-    if (rt) ID2D1RenderTarget_Release(rt);
+    if (rt) IUnknown_Release((IUnknown *)rt);
     if (bm) IWICBitmap_Release(bm);
     if (wf) IWICImagingFactory_Release(wf);
     if (SUCCEEDED(co)) CoUninitialize();

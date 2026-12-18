@@ -693,10 +693,10 @@ FRAME(f_draw) {
     if (!im_panel(u, "p", "P", 400, 200, 0, 0)) return;
     for (int i = 0; i < 5; i++) {
         char n[64];
-        snprintf(n, sizeof n, "uiproto_icon%d", i);
+        snprintf(n, sizeof n, "test_icon%d", i);
         im_icon_button(u, 10 + 40 * (float)i, 10, n, "");
     }
-    im_icon_button(u, 210, 10, "uiproto_no_such_icon", "");
+    im_icon_button(u, 210, 10, "no_such_icon", "");
     im_progress(u, 10, 60, 200, 0.6);
     im_slider(u, 10, 90, 200, &T.a, 0, 1, NULL);
 }
@@ -709,7 +709,7 @@ CTEST_SUITE("drawing") {
         if (!u) return;
         for (int i = 0; i < 5; i++) {
             char f[MAX_PATH];
-            snprintf(f, sizeof f, "%s/uiproto_icon%d.svg", IMUI_TEST_DIR, i);
+            snprintf(f, sizeof f, "%s/test_icon%d.svg", IMUI_TEST_DIR, i);
             spit(f, bad[i]);
         }
         im_start(u, f_draw, NULL);
@@ -900,6 +900,123 @@ CTEST_SUITE("frames") {
         for (int i = 0; i < 40; i++) ui_tick(u, 0.05); /* as when minimized: no repaints */
         CHECK(ui_shot(u, TMP("im.png"), 1000, 700, 1));
         CHECK_NEAR(A.time, 2, 1e-6);
+        ui_destroy(u);
+    }
+}
+
+/* ---- automatic placement ---- */
+static struct { bool extra, fit_w; double v, lo; char a[32], b[32]; int plays, stops, row, stars; ui_w *play, *label, *slider, *number, *box_a, *box_b, *stop, *list, *under, *extra_w; } L;
+FRAME(f_flow) {
+    UNUSED;
+    if (im_panel(u, "one", "One", L.fit_w ? 0.0f : 252.0f, 0, 0, 0)) {
+        if (L.extra) {
+            im_textbox(u, IM_BELOW, IM_FILL, L.b, sizeof L.b, "second");
+            L.box_b = im_last(u);
+            if (im_icon_button(u, IM_BELOW, "save", "Save")) L.stops += 100;
+            L.extra_w = im_last(u);
+        }
+        im_label(u, IM_BELOW, IM_FIT, UI_text, "Hi");
+        L.label = im_last(u);
+        if (im_icon_button(u, IM_RIGHT, "play", "Play")) L.plays++;
+        L.play = im_last(u);
+        im_slider(u, IM_BELOW, L.fit_w ? 100.0f : -66.0f, &L.v, 0, 100, "Volume");
+        L.slider = im_last(u);
+        im_number(u, IM_RIGHT, 60, &L.lo, 0, 10, 1);
+        L.number = im_last(u);
+        im_textbox(u, IM_BELOW, L.fit_w ? 100 : IM_FILL, L.a, sizeof L.a, "first");
+        L.box_a = im_last(u);
+        int stars = L.stars; /* on the stack */
+        if (im_rating(u, IM_BELOW, &stars)) L.stars = stars;
+    }
+    if (im_panel(u, "two", "Two", 300, 200, UI_TITLE_BUTTONS, 0)) {
+        im_list(u, IM_BELOW, IM_FILL, -38, cols, 2, 50, cell, NULL, &L.row);
+        L.list = im_last(u);
+        im_label(u, IM_BELOW, IM_FILL, UI_text, "under");
+        L.under = im_last(u);
+    }
+}
+CTEST_SUITE("automatic placement") {
+    CTEST("lines, centering, filling and a panel that fits its contents") {
+        ui *u = app();
+        memset(&L, 0, sizeof L);
+        im_start(u, f_flow, NULL);
+        ui_rect p = im_panel_where(u, "one"), a = ui_where(L.label), b = ui_where(L.play), s = ui_where(L.slider), n = ui_where(L.number), t = ui_where(L.box_a);
+        float title = ui_get_theme(u)->title_height;
+        CHECK_NEAR(a.x - p.x, 12, 0.01);
+        CHECK_NEAR(b.y - p.y, title + 12, 0.01);
+        CHECK_NEAR(a.y + a.h / 2, b.y + b.h / 2, 1); /* centered, though the taller one came second */
+        CHECK_NEAR(b.x, a.x + a.w + 6, 0.01);
+        CHECK_NEAR(s.y + s.h / 2, n.y + n.h / 2, 1);
+        CHECK_NEAR(n.y, b.y + b.h + 6, 0.01);
+        CHECK_NEAR(n.x + n.w, p.x + p.w - 12, 0.01);
+        CHECK_NEAR(t.w, p.w - 24, 0.01);
+        CHECK_NEAR(p.y + p.h, t.y + t.h + 6 + 28 + 12, 0.01);
+        ui_rect q = im_panel_where(u, "two");
+        CHECK(q.x >= p.x + p.w || q.y >= p.y + p.h); /* not on top of each other */
+        ui_destroy(u);
+    }
+    CTEST("a panel can fit its width too") {
+        ui *u = app();
+        memset(&L, 0, sizeof L);
+        L.fit_w = true;
+        im_start(u, f_flow, NULL);
+        CHECK_NEAR(im_panel_where(u, "one").w, 12 + 210 + 12, 0.01); /* the rating is the widest */
+        ui_destroy(u);
+    }
+    CTEST("filled widgets follow when the panel is resized") {
+        ui *u = app();
+        memset(&L, 0, sizeof L);
+        im_start(u, f_flow, NULL);
+        ui_rect p = im_panel_where(u, "two"), l = ui_where(L.list), w = ui_where(L.under);
+        ui_mouse_down(u, p.x + p.w - 1, p.y + p.h - 1, 1, 0);
+        ui_mouse_up(u, p.x + p.w + 59, p.y + p.h + 59);
+        ui_rect p2 = im_panel_where(u, "two"), l2 = ui_where(L.list), w2 = ui_where(L.under);
+        CHECK(p2.w > p.w && p2.h > p.h);
+        CHECK_NEAR(l2.w - l.w, p2.w - p.w, 0.01);
+        CHECK_NEAR(l2.h - l.h, p2.h - p.h, 0.01);
+        CHECK_NEAR(w2.y - w.y, p2.h - p.h, 0.01);
+        CHECK(w.y >= l.y + l.h);
+        ui_destroy(u);
+    }
+    CTEST("widgets keep their focus, text and clicks when others appear above them") {
+        ui *u = app();
+        memset(&L, 0, sizeof L);
+        im_start(u, f_flow, NULL);
+        ui_w *box = L.box_a, *play = L.play;
+        click_on(u, box);
+        ui_type(u, L"ab");
+        float y = ui_where(box).y;
+        L.extra = true;
+        im_start(u, f_flow, NULL);
+        CHECK(L.box_a == box && L.play == play && L.box_b != box);
+        CHECK(ui_where(box).y > y);
+        ui_type(u, L"c");
+        CHECK_EQ_STR(L.a, "abc");
+        CHECK_EQ_STR(L.b, "");
+        click_on(u, L.play);
+        CHECK_EQ_INT(L.plays, 1);
+        /* it appears in the very pass that reports a click: the click still belongs to Play */
+        L.extra = false;
+        im_start(u, f_flow, NULL);
+        ui_rect r = ui_where(L.play);
+        ui_mouse_down(u, r.x + 5, r.y + 5, 1, 0);
+        L.extra = true;
+        ui_mouse_up(u, r.x + 5, r.y + 5);
+        CHECK_EQ_INT(L.plays, 2);
+        CHECK_EQ_INT(L.stops, 0);
+        ui_destroy(u);
+    }
+    CTEST("a variable on the stack works, also after a repaint") {
+        ui *u = app();
+        memset(&L, 0, sizeof L);
+        im_start(u, f_flow, NULL);
+        CHECK(ui_shot(u, TMP("flow.png"), 1000, 700, 1));
+        ui_rect t = ui_where(L.box_a);
+        click(u, t.x + 205, t.y + t.h + 6 + 10);
+        CHECK_EQ_INT(L.stars, 3);
+        CHECK(ui_shot(u, TMP("flow.png"), 1000, 700, 1));
+        ui_key(u, VK_LEFT, 0);
+        CHECK_EQ_INT(L.stars, 2);
         ui_destroy(u);
     }
 }

@@ -103,9 +103,20 @@ static inline int ctest_run_all(int argc, char **argv) {
 #define CTEST_CAT_INNER(a, b) a##b
 #define CTEST_CAT(a, b) CTEST_CAT_INNER(a, b)
 
+/* Runs fn before main, which is how suites register themselves. */
+#ifdef _MSC_VER
+#pragma section(".CRT$XCU", read)
+#define CTEST_BEFORE_MAIN(fn)                                                   \
+    static void fn(void);                                                       \
+    __declspec(allocate(".CRT$XCU")) void (*CTEST_CAT(fn, _at))(void) = fn;     \
+    static void fn(void)
+#else
+#define CTEST_BEFORE_MAIN(fn) __attribute__((constructor)) static void fn(void)
+#endif
+
 #define CTEST_SUITE(name)                                                       \
     static void CTEST_CAT(ctest_suite_fn_, __LINE__)(void);                     \
-    __attribute__((constructor)) static void CTEST_CAT(ctest_reg_, __LINE__)(void) { \
+    CTEST_BEFORE_MAIN(CTEST_CAT(ctest_reg_, __LINE__)) {                        \
         ctest_register_suite((name), CTEST_CAT(ctest_suite_fn_, __LINE__));     \
     }                                                                           \
     static void CTEST_CAT(ctest_suite_fn_, __LINE__)(void)

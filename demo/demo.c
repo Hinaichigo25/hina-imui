@@ -16,7 +16,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Set by CMakeLists.txt: the source folders, so edits to themes, icons and the layout show up while it runs. */
+/* Set by CMakeLists.txt: the source folders, so edits to themes, icons and the layout show up while it runs.
+ * A downloaded demo has its own ui folder next to the exe and uses that. */
 #ifndef IMUI_FILES
 #define IMUI_FILES "../ui"
 #define IMUI_LAYOUT "layout.ini"
@@ -53,7 +54,15 @@ typedef struct demo {
     double max_results, eq[3];
 } demo;
 
-static const char *const theme_files[] = {IMUI_FILES "/themes/dark.ini", IMUI_FILES "/themes/tan.ini"};
+static const char *files(const char *name) { /* full path of something in the ui folder; good until the fourth call after it */
+    static char own[4][1024];
+    static int at;
+    char *b = own[at++ % 4];
+    if (_access(ui_beside_exe("ui/fonts", b, sizeof own[0]), 0) == 0) return ui_beside_exe(name, b, sizeof own[0]);
+    snprintf(b, sizeof own[0], "%s%s", IMUI_FILES, name + 2);
+    return strcmp(name, "ui/layout.ini") ? b : IMUI_LAYOUT;
+}
+static const char *const theme_files[] = {"ui/themes/dark.ini", "ui/themes/tan.ini"};
 
 static void say(demo *d, const char *s) { snprintf(d->note, sizeof d->note, "%s", s); }
 
@@ -179,7 +188,7 @@ static void searching(demo *d) {
     d->searched = 1, d->tab = 0, d->sort_col = 2, d->sort_down = true; /* most similar first */
     sort(d);
     name_of(work.like, name, sizeof name);
-    snprintf(d->note, sizeof d->note, "Sorted by how much they sound like: %s", name);
+    snprintf(d->note, sizeof d->note, "Sorted by how much they sound like: %.80s", name);
 }
 static const char *search_tip(const demo *d) { return d->search ? "Stop searching" : "Find similar sounds"; }
 
@@ -195,7 +204,7 @@ static void save_theme(demo *d) { say(d, ui_save_theme(d->u) ? "Theme saved to i
 static void use_theme(demo *d, int theme, const char *note) {
     ui_background keep = ui_get_theme(d->u)->background; /* the chosen background stays when the theme changes */
     d->theme = theme;
-    ui_use_theme_file(d->u, theme_files[theme]);
+    ui_use_theme_file(d->u, files(theme_files[theme]));
     ui_get_theme(d->u)->background = keep;
     say(d, note);
 }
@@ -376,7 +385,7 @@ static void theme_colors(ui *u, demo *d) {
     if (im_icon_button(u, 244, 273, "save", "Save theme")) save_theme(d);
     im_stick(u, UI_STICK_BOTTOM | UI_STICK_RIGHT);
     if (im_icon_button(u, 282, 273, "undo", "Back to the saved theme"))
-        ui_use_theme_file(u, theme_files[d->theme]), say(d, "Back to the saved theme.");
+        ui_use_theme_file(u, files(theme_files[d->theme])), say(d, "Back to the saved theme.");
 }
 static void map(ui *u, demo *d) {
     if (!im_panel(u, "map", "Map", 324, 228, UI_TITLE_BUTTONS, 0xff6b8b)) return;
@@ -475,12 +484,12 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--font")) font = strtof(v, NULL), i++;
         else if (!strcmp(argv[i], "--bench")) bench = true;
     }
-    d.u = ui_create(IMUI_FILES "/fonts", IMUI_FILES "/icons");
-    if (!d.u) return fprintf(stderr, "Could not start Direct2D or load the fonts in " IMUI_FILES "/fonts\n"), 1;
+    d.u = ui_create(files("ui/fonts"), files("ui/icons"));
+    if (!d.u) return fprintf(stderr, "Could not start Direct2D or load the fonts in %s\n", files("ui/fonts")), 1;
     ui_set_title(d.u, "hina-imui widget demo");
-    ui_use_theme_file(d.u, theme_files[d.theme]);
+    ui_use_theme_file(d.u, files(theme_files[d.theme]));
     im_start(d.u, frame, &d);
-    ui_use_layout_file(d.u, IMUI_LAYOUT);
+    ui_use_layout_file(d.u, files("ui/layout.ini"));
     for (int i = 0; bg && i < UI_BG_COUNT; i++)
         if (!strcmp(bg, ui_background_names[i])) ui_get_theme(d.u)->background = (ui_background)i;
     if (font >= 8) ui_get_theme(d.u)->font_size = font;

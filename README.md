@@ -3,19 +3,23 @@
 A small immediate-mode UI library for Windows desktop apps, in plain C17. It draws with Direct2D and DirectWrite, which
 are part of Windows, so an app ships no UI DLLs.
 
-![The widget demo, dark theme](docs/dark.png)
+![Panels being moved, sliders, themes](docs/demo.gif)
+
+**Try it:** download `hina-imui-demo.zip` from the [latest release](https://github.com/Hinaichigo25/hina-imui/releases/latest),
+unzip it and start `imui_demo.exe`. It is not signed, so Windows may ask whether to run it.
 
 ```c
 static void frame(ui *u, double seconds, void *data) {
     settings *s = data;
-    if (!im_panel(u, "sound", "Sound", 252, 120, UI_TITLE_BUTTONS, 0xff5a5a)) return;
-    if (im_icon_button(u, 10, 10, "play", "Play")) play(s);
-    im_slider(u, 10, 50, 200, &s->volume, 0, 100, "Volume");
-    im_label(u, 10, 80, 200, UI_text, "Volume: %.0f", s->volume);
+    if (!im_panel(u, "sound", "Sound", 252, 0, UI_TITLE_BUTTONS, 0xff5a5a)) return;
+    if (im_icon_button(u, IM_BELOW, "play", "Play")) play(s);
+    im_label(u, IM_RIGHT, IM_FILL, UI_text, "Volume: %.0f", s->volume);
+    im_slider(u, IM_BELOW, IM_FILL, &s->volume, 0, 100, "Volume");
 }
 ```
 
 - **One function is the whole UI.** Your variables hold the values; there are no callbacks to connect.
+- **Widgets place themselves** with `IM_BELOW` and `IM_RIGHT`, or go exactly where you say with two numbers.
 - **Frames run only when something happens**, so an idle app uses next to no CPU.
 - **Easy to restyle.** Colors and sizes are in an `.ini` file, panel positions in another, icons are SVG files. All of
   them reload while the app runs.
@@ -30,15 +34,18 @@ It is young (0.x): function names may still change between versions. [DESIGN.md]
 include(FetchContent)
 FetchContent_Declare(hina_imui
     GIT_REPOSITORY https://github.com/Hinaichigo25/hina-imui.git
-    GIT_TAG v0.1.0)
+    GIT_TAG v0.2.0)
 FetchContent_MakeAvailable(hina_imui)
 
 target_link_libraries(myapp PRIVATE hina::imui)
 hina_imui_files(myapp)        # fonts, icons and themes, in a "ui" folder next to myapp.exe
 ```
 
+With Visual Studio, a window app (`WIN32`) that starts at `main` also needs
+`target_link_options(myapp PRIVATE /ENTRY:mainCRTStartup)`.
+
 [starter](starter) is a complete small app to copy. [src/im.h](src/im.h) explains every function, and
-[demo/demo.c](demo/demo.c) uses all of them.
+[demo/demo.c](demo/demo.c) shows every widget.
 
 `hina_imui_files(myapp some/folder)` also copies your own files on top: more icons, a `layout.ini`, or a changed theme.
 The copies are refreshed at every build, so edit the originals, and save what your users change somewhere else.
@@ -48,18 +55,29 @@ The copies are refreshed at every build, so edit the originals, and save what yo
 - **An app:** change `GIT_TAG` to the new version and build. Every app picks its own moment, so a change here never
   breaks one by surprise. [CHANGELOG.md](CHANGELOG.md) says what is different.
 - **The library:** change it here, run `build.bat test`, note it in `CHANGELOG.md`, raise `VERSION` in `CMakeLists.txt`,
-  commit, then `git tag v0.1.1` and `git push origin main v0.1.1`.
+  commit, then `git tag v0.2.1` and `git push origin main v0.2.1`. GitHub then tests it and
+  puts the demo on the Releases page.
 - **Both at once:** point an app at your local copy, and every edit is in its next build:
   `cmake -B build -DFETCHCONTENT_SOURCE_DIR_HINA_IMUI=C:/path/to/hina-imui`
 
 ## Build the demo and the tests
 
-Needs CMake 3.21+, Ninja and MinGW-w64 gcc. Made with gcc 13.1 on Windows 11; other compilers are untested.
+With MinGW-w64 gcc and Ninja:
 
 ```bat
 build.bat
 build.bat test
 ```
+
+With Visual Studio 2022 or later:
+
+```bat
+cmake -S . -B build
+cmake --build build --config Release
+ctest --test-dir build -C Release
+```
+
+Both need CMake 3.21 or later, and both are tested on every push.
 
 ## License
 

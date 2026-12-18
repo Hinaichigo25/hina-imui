@@ -1,5 +1,5 @@
 /* ui_draw.c - Direct2D drawing: shapes, text, SVG icons, backgrounds and every widget's look. */
-#define INITGUID /* MinGW's libuuid lacks the newer DirectWrite ids, so define them here */
+#define INITGUID /* puts the ids of the Windows interfaces in this file */
 #include "ui_int.h"
 #include <math.h>
 #include <stdio.h>
@@ -87,7 +87,7 @@ ui_rgb ui_heat(ui *u, float level) {
 
 void ui_brush(ui *u, ui_rgb c) {
     D2D1_COLOR_F f = {(float)(c >> 16 & 255) / 255, (float)(c >> 8 & 255) / 255, (float)(c & 255) / 255, u->alpha};
-    ID2D1SolidColorBrush_SetColor(u->br, &f);
+    d2_SetColor(u->br, &f);
 }
 static D2D1_RECT_F dev(const ui *u, ui_rect r) {
     D2D1_RECT_F d = {ui_px(u, r.x), ui_px(u, r.y), ui_px(u, r.x + r.w), ui_px(u, r.y + r.h)};
@@ -97,7 +97,7 @@ static D2D1_RECT_F dev(const ui *u, ui_rect r) {
 }
 static void fill_dev(ui *u, float x0, float y0, float x1, float y1) {
     D2D1_RECT_F d = {x0, y0, x1, y1};
-    if (x1 > x0 && y1 > y0) ID2D1RenderTarget_FillRectangle(u->rt, &d, (ID2D1Brush *)u->br);
+    if (x1 > x0 && y1 > y0) d2_FillRectangle(u->rt, &d, (ID2D1Brush *)u->br);
 }
 void ui_fill(ui *u, ui_rect r, ui_rgb c) {
     D2D1_RECT_F d = dev(u, r);
@@ -116,21 +116,21 @@ void ui_frame(ui *u, ui_rect r, ui_rgb c) {
 void ui_rule(ui *u, float x0, float y0, float x1, float y1, float width, ui_rgb c) {
     D2D1_POINT_2F a = {x0 * u->scale, y0 * u->scale}, b = {x1 * u->scale, y1 * u->scale};
     ui_brush(u, c);
-    ID2D1RenderTarget_DrawLine(u->rt, a, b, (ID2D1Brush *)u->br, width * u->scale, NULL);
+    d2_DrawLine(u->rt, a, b, (ID2D1Brush *)u->br, width * u->scale, NULL);
 }
 void ui_circle(ui *u, float cx, float cy, float radius, ui_rgb fill, ui_rgb line) {
     float k = u->scale;
     D2D1_ELLIPSE e = {{cx * k, cy * k}, radius * k, radius * k};
     ui_brush(u, fill);
-    ID2D1RenderTarget_FillEllipse(u->rt, &e, (ID2D1Brush *)u->br);
+    d2_FillEllipse(u->rt, &e, (ID2D1Brush *)u->br);
     ui_brush(u, line);
-    ID2D1RenderTarget_DrawEllipse(u->rt, &e, (ID2D1Brush *)u->br, u->th.line * k, NULL);
+    d2_DrawEllipse(u->rt, &e, (ID2D1Brush *)u->br, u->th.line * k, NULL);
 }
 void ui_clip(ui *u, ui_rect r) {
     D2D1_RECT_F d = dev(u, r);
-    ID2D1RenderTarget_PushAxisAlignedClip(u->rt, &d, D2D1_ANTIALIAS_MODE_ALIASED);
+    d2_PushAxisAlignedClip(u->rt, &d, D2D1_ANTIALIAS_MODE_ALIASED);
 }
-void ui_unclip(ui *u) { ID2D1RenderTarget_PopAxisAlignedClip(u->rt); }
+void ui_unclip(ui *u) { d2_PopAxisAlignedClip(u->rt); }
 
 /* ---- text ---- */
 static void text_format(ui *u) {
@@ -144,10 +144,10 @@ static void text_format(ui *u) {
     IDWriteTextFormat_SetWordWrapping(u->fmt, DWRITE_WORD_WRAPPING_NO_WRAP);
     IDWriteTextFormat_SetLineSpacing(u->fmt, DWRITE_LINE_SPACING_METHOD_UNIFORM, px, floorf(px * 0.85f)); /* leaves room above for kanji */
     IDWriteFactory5_CreateEllipsisTrimmingSign(u->dw, u->fmt, &u->dots);
-    IDWriteTextFormat1 *f1;
-    if (u->fallback && SUCCEEDED(IDWriteTextFormat_QueryInterface(u->fmt, &IID_IDWriteTextFormat1, (void **)&f1))) {
+    IDWriteTextFormat1 *f1 = NULL;
+    if (u->fallback && SUCCEEDED(IUnknown_QueryInterface((IUnknown *)u->fmt, &IID_IDWriteTextFormat1, (void **)&f1))) {
         IDWriteTextFormat1_SetFontFallback(f1, u->fallback);
-        IDWriteTextFormat1_Release(f1);
+        RELEASE(f1);
     }
 }
 IDWriteTextLayout *ui_layout(ui *u, const WCHAR *s, int n, float w) {
@@ -159,7 +159,7 @@ IDWriteTextLayout *ui_layout(ui *u, const WCHAR *s, int n, float w) {
 static void draw_layout(ui *u, IDWriteTextLayout *l, float x, float y, ui_rgb c) {
     D2D1_POINT_2F p = {floorf(x + 0.5f), floorf(y + 0.5f)};
     ui_brush(u, c);
-    ID2D1RenderTarget_DrawTextLayout(u->rt, p, l, (ID2D1Brush *)u->br, D2D1_DRAW_TEXT_OPTIONS_NONE);
+    d2_DrawTextLayout(u->rt, p, l, (ID2D1Brush *)u->br, D2D1_DRAW_TEXT_OPTIONS_NONE);
 }
 static int widen(const char *s, WCHAR *b, int cap) {
     if (!MultiByteToWideChar(CP_UTF8, 0, s, -1, b, cap)) b[cap - 1] = 0; /* too long: keep what fitted */
@@ -176,7 +176,7 @@ void ui_text(ui *u, ui_rect r, const char *s, ui_rgb c, int align) {
     IDWriteTextLayout_SetTrimming(l, &tr, u->dots);
     if (align) IDWriteTextLayout_SetTextAlignment(l, align == UI_RIGHT ? DWRITE_TEXT_ALIGNMENT_TRAILING : DWRITE_TEXT_ALIGNMENT_CENTER);
     draw_layout(u, l, x, ui_px(u, r.y) + (ui_px(u, r.y + r.h) - ui_px(u, r.y) - u->fmt_px) / 2, c);
-    IDWriteTextLayout_Release(l);
+    RELEASE(l);
 }
 float ui_text_width(ui *u, const char *s) {
     WCHAR b[512] = {0};
@@ -185,7 +185,7 @@ float ui_text_width(ui *u, const char *s) {
     if (!l) return 0;
     DWRITE_TEXT_METRICS m = {0};
     IDWriteTextLayout_GetMetrics(l, &m);
-    IDWriteTextLayout_Release(l);
+    RELEASE(l);
     return m.widthIncludingTrailingWhitespace / u->scale;
 }
 
@@ -267,23 +267,23 @@ static void path_data(ID2D1GeometrySink *k, const char *p) {
         }
         if (!ok) break;
         if (C == 'Z') {
-            if (open) ID2D1GeometrySink_EndFigure(k, D2D1_FIGURE_END_CLOSED);
+            if (open) d2_EndFigure(k, D2D1_FIGURE_END_CLOSED);
             open = false, c = s, prev = C;
             continue;
         }
         if (C == 'M') {
-            if (open) ID2D1GeometrySink_EndFigure(k, D2D1_FIGURE_END_OPEN);
+            if (open) d2_EndFigure(k, D2D1_FIGURE_END_OPEN);
             c.x = ox + a[0], c.y = oy + a[1], s = c;
-            ID2D1GeometrySink_BeginFigure(k, c, D2D1_FIGURE_BEGIN_FILLED);
+            d2_BeginFigure(k, c, D2D1_FIGURE_BEGIN_FILLED);
             open = true, prev = C, cmd = rel ? 'l' : 'L';
             continue;
         }
-        if (!open) ID2D1GeometrySink_BeginFigure(k, c, D2D1_FIGURE_BEGIN_FILLED), open = true;
+        if (!open) d2_BeginFigure(k, c, D2D1_FIGURE_BEGIN_FILLED), open = true;
         D2D1_POINT_2F e = c;
         if (C == 'L') e.x = ox + a[0], e.y = oy + a[1];
         if (C == 'H') e.x = ox + a[0];
         if (C == 'V') e.y = oy + a[0];
-        if (C == 'L' || C == 'H' || C == 'V') ID2D1GeometrySink_AddLine(k, e);
+        if (C == 'L' || C == 'H' || C == 'V') d2_AddLine(k, e);
         if (C == 'C' || C == 'S') {
             D2D1_BEZIER_SEGMENT b;
             int o = C == 'C' ? 2 : 0;
@@ -293,22 +293,22 @@ static void path_data(ID2D1GeometrySink *k, const char *p) {
             b.point2.x = ox + a[o], b.point2.y = oy + a[o + 1];
             e.x = ox + a[o + 2], e.y = oy + a[o + 3];
             b.point3 = e, ctl = b.point2;
-            ID2D1GeometrySink_AddBezier(k, &b);
+            d2_AddBezier(k, &b);
         }
         if (C == 'Q') {
             D2D1_QUADRATIC_BEZIER_SEGMENT q = {{ox + a[0], oy + a[1]}, {ox + a[2], oy + a[3]}};
             e = q.point2;
-            ID2D1GeometrySink_AddQuadraticBezier(k, &q);
+            d2_AddQuadraticBezier(k, &q);
         }
         if (C == 'A') {
             e.x = ox + a[5], e.y = oy + a[6];
             D2D1_ARC_SEGMENT g = {e, {a[0], a[1]}, a[2], a[4] != 0 ? D2D1_SWEEP_DIRECTION_CLOCKWISE : D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
                                   a[3] != 0 ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL};
-            ID2D1GeometrySink_AddArc(k, &g);
+            d2_AddArc(k, &g);
         }
         c = e, prev = C;
     }
-    if (open) ID2D1GeometrySink_EndFigure(k, D2D1_FIGURE_END_OPEN);
+    if (open) d2_EndFigure(k, D2D1_FIGURE_END_OPEN);
 }
 static void paint_of(const char *v, bool *on, bool *cur, ui_rgb *c) {
     char l[8] = {'#', v[0] ? v[1] : 0, v[0] ? v[1] : 0, 0};
@@ -361,10 +361,10 @@ static icon *load_icon(ui *u, const char *name) {
             }
             ID2D1GeometrySink *k = NULL;
             sh.g = NULL;
-            if (*d && SUCCEEDED(ID2D1Factory_CreatePathGeometry(u->d2d, &sh.g)) && SUCCEEDED(ID2D1PathGeometry_Open(sh.g, &k))) {
-                ID2D1GeometrySink_SetFillMode(k, D2D1_FILL_MODE_WINDING);
+            if (*d && SUCCEEDED(d2_CreatePathGeometry(u->d2d, &sh.g)) && SUCCEEDED(d2_Open(sh.g, &k))) {
+                d2_SetFillMode(k, D2D1_FILL_MODE_WINDING);
                 path_data(k, d);
-                if (SUCCEEDED(ID2D1GeometrySink_Close(k))) ic->sh[ic->n++] = sh, sh.g = NULL;
+                if (SUCCEEDED(d2_Close(k))) ic->sh[ic->n++] = sh, sh.g = NULL;
             }
             RELEASE(k);
             RELEASE(sh.g);
@@ -387,26 +387,26 @@ void ui_icon(ui *u, const char *name, ui_rect r) {
     D2D1_MATRIX_3X2_F m = {0}, id = {0};
     id._11 = id._22 = 1;
     m._11 = sx, m._22 = sy, m._31 = d.left - ic->vb[0] * sx, m._32 = d.top - ic->vb[1] * sy;
-    ID2D1RenderTarget_SetTransform(u->rt, &m);
+    d2_SetTransform(u->rt, &m);
     for (int i = 0; i < ic->n; i++) {
         icon_shape *s = &ic->sh[i];
         if (s->fill) {
             ui_brush(u, s->fill_cur ? u->th.c[UI_text] : s->fc);
-            ID2D1RenderTarget_FillGeometry(u->rt, (ID2D1Geometry *)s->g, (ID2D1Brush *)u->br, NULL);
+            d2_FillGeometry(u->rt, (ID2D1Geometry *)s->g, (ID2D1Brush *)u->br, NULL);
         }
         float shade = u->th.icon_shade / 100;
         if (s->stroke && !s->fill && !s->stroke_cur && u->th.icon_edge > 0) { /* a wider line underneath outlines a bare one */
             ui_brush(u, ui_mix(s->sc, u->th.c[UI_icon_line], shade));
-            ID2D1RenderTarget_DrawGeometry(u->rt, (ID2D1Geometry *)s->g, (ID2D1Brush *)u->br, s->sw + u->th.icon_edge, NULL);
+            d2_DrawGeometry(u->rt, (ID2D1Geometry *)s->g, (ID2D1Brush *)u->br, s->sw + u->th.icon_edge, NULL);
         }
         if (s->stroke) {
             /* currentColor on a filled shape: a shade of its own color. On a bare line: the text color. */
             ui_rgb fill = s->fill_cur ? u->th.c[UI_text] : s->fc, text = u->th.c[UI_text];
             ui_brush(u, !s->stroke_cur ? s->sc : s->fill ? ui_mix(fill, u->th.c[UI_icon_line], shade) : text);
-            ID2D1RenderTarget_DrawGeometry(u->rt, (ID2D1Geometry *)s->g, (ID2D1Brush *)u->br, s->sw, NULL);
+            d2_DrawGeometry(u->rt, (ID2D1Geometry *)s->g, (ID2D1Brush *)u->br, s->sw, NULL);
         }
     }
-    ID2D1RenderTarget_SetTransform(u->rt, &id);
+    d2_SetTransform(u->rt, &id);
 }
 
 /* ---- backgrounds. Each tile seeds its own random numbers, so resizing never moves a star. ---- */
@@ -430,7 +430,7 @@ static void stars(ui *u, float top, float bottom, bool rain) {
                 float x = floorf(((float)i + rnd(&s)) * T), y = floorf(((float)j + rnd(&s)) * T), a = rnd(&s), kind = rnd(&s), hue = rnd(&s);
                 ui_rgb c = rain ? u->th.c[UI_red + (int)(hue * 6.99f)] : u->th.c[hue < 0.7f ? UI_star : UI_star_alt];
                 if (y < top || y > bottom - 4) continue;
-                float big = kind > 0.8f ? 2 : 1;
+                float big = kind > 0.8f ? 2.0f : 1.0f;
                 u->alpha = full * (big > 1 ? 1 : 0.4f + 0.6f * a);
                 if (kind > 0.96f) sparkle(u, x, y, c);
                 else ui_fill(u, (ui_rect){x, y, big, big}, c);
@@ -599,7 +599,7 @@ float ui_caret_x(ui *u, ui_w *w, int pos) {
     if (l) {
         DWRITE_HIT_TEST_METRICS m;
         IDWriteTextLayout_HitTestTextPosition(l, (UINT32)pos, FALSE, &x, &y, &m);
-        IDWriteTextLayout_Release(l);
+        RELEASE(l);
     }
     free(t);
     return x / u->scale;
@@ -629,7 +629,7 @@ static void draw_textbox(ui *u, ui_w *w, ui_rect r) {
                 draw_layout(u, l, ox, oy, C(u, UI_select_text));
                 ui_unclip(u);
             }
-            IDWriteTextLayout_Release(l);
+            RELEASE(l);
         }
         if (cn) {
             float a0 = ui_caret_x(u, w, w->caret), a1 = ui_caret_x(u, w, w->caret + cn);
@@ -662,14 +662,13 @@ static void draw_track(ui *u, ui_rect r, const ui_rgb *colors, int n, float from
         gs[i].position = (float)i / (float)(n - 1);
         gs[i].color = (D2D1_COLOR_F){(float)(c >> 16) / 255, (float)(c >> 8 & 255) / 255, (float)(c & 255) / 255, u->alpha};
     }
-    /* called through lpVtbl: MinGW 13's C macro for the stops drops two arguments */
     ID2D1GradientStopCollection *sc = NULL;
     ID2D1LinearGradientBrush *gb = NULL;
     D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES gp = {{in.x * u->scale, 0}, {(in.x + in.w) * u->scale, 0}};
-    if (fl.w > 0 && SUCCEEDED(u->rt->lpVtbl->CreateGradientStopCollection(u->rt, gs, (UINT32)n, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP, &sc)) &&
-        SUCCEEDED(ID2D1RenderTarget_CreateLinearGradientBrush(u->rt, &gp, NULL, sc, &gb))) {
+    if (fl.w > 0 && SUCCEEDED(d2_CreateGradientStopCollection(u->rt, gs, (UINT32)n, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP, &sc)) &&
+        SUCCEEDED(d2_CreateLinearGradientBrush(u->rt, &gp, NULL, sc, &gb))) {
         D2D1_RECT_F d = dev(u, fl);
-        ID2D1RenderTarget_FillRectangle(u->rt, &d, (ID2D1Brush *)gb);
+        d2_FillRectangle(u->rt, &d, (ID2D1Brush *)gb);
     }
     RELEASE(gb);
     RELEASE(sc);
@@ -958,16 +957,16 @@ static void draw_popup(ui *u) {
 
 void ui_paint(ui *u, ID2D1RenderTarget *rt) {
     D2D1_COLOR_F white = {1, 1, 1, 1}, bg;
-    if (FAILED(ID2D1RenderTarget_CreateSolidColorBrush(rt, &white, NULL, &u->br))) return;
+    if (FAILED(d2_CreateSolidColorBrush(rt, &white, NULL, &u->br))) return;
     u->rt = rt;
     u->alpha = 1;
     text_format(u);
     /* VT323's dots are 1/25 of its size: at any other size hard edges would bend its letters */
     bool sharp = u->th.text_mode == UI_TEXT_SHARP || (u->th.text_mode == UI_TEXT_AUTO && fmodf(u->fmt_px, 25) == 0);
-    ID2D1RenderTarget_SetTextAntialiasMode(rt, sharp ? D2D1_TEXT_ANTIALIAS_MODE_ALIASED : D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    d2_SetTextAntialiasMode(rt, sharp ? D2D1_TEXT_ANTIALIAS_MODE_ALIASED : D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     ui_rgb c = C(u, UI_background);
     bg = (D2D1_COLOR_F){(float)(c >> 16) / 255, (float)(c >> 8 & 255) / 255, (float)(c & 255) / 255, 1};
-    ID2D1RenderTarget_Clear(rt, &bg);
+    d2_Clear(rt, &bg);
     ui_background_draw(u);
     for (int i = 0; i < u->npanels; i++)
         if (u->panels[i]->visible) draw_panel(u, u->panels[i]);

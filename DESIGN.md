@@ -46,7 +46,8 @@ Transforms, groups with their own colors, gradients and text are ignored, so fla
 
 | File | Job |
 | --- | --- |
-| `src/im.h`, `im.c` | What an app uses: the UI as one function that runs for every frame |
+| `src/direct_c.h` | Direct2D and DirectWrite calls from C, since Microsoft's headers only offer them to C++ |
+| `im.h`, `im.c` | What an app uses: the UI as one function that runs for every frame |
 | `ui.h` | The base under it: app, theme, files, custom drawing, input |
 | `ui.c` | Windows, widgets, menus, keyboard and mouse. No OS window, so tests drive it directly |
 | `ui_draw.c` | Direct2D and DirectWrite drawing, SVG icons, backgrounds |
@@ -67,7 +68,9 @@ im_label(u, 42, 8, 200, UI_text, "%.0f to %.0f seconds", d->shortest, d->longest
 - It looks like a UI that redraws all the time, but a frame runs only when something happens, so an idle app uses no CPU.
 - After a change it runs twice: once to report the change, once so that everything shows the result.
 - Work belongs inside an `if` that a widget returned true for, never directly in the frame.
-- A widget is known by its panel, kind and position, so it needs no name. Its cursor, scrolling and so on are kept.
+- A widget needs no name, and keeps its cursor, scrolling and so on. At an exact position it is known by that position;
+  placed with `IM_BELOW` or `IM_RIGHT`, by the variable or text it shows, so it can move when others appear above it.
+- A line's height is only known at its end, so when one changes, the frame runs once more to center its widgets.
 - `im_again` keeps frames coming (about 60 a second) while something plays or progresses.
 - Slow work goes in a job: `im_job_start` runs a function on another thread, and `im_job_done` is true once when its
   result is ready. Until then its data belongs to the thread, so no locks are needed. `im_wake` is for an app's own threads.

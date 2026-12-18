@@ -1,6 +1,6 @@
 # hina-imui: an immediate-mode UI library for Windows desktop apps. See README.md for how a project uses it.
 cmake_minimum_required(VERSION 3.21)
-project(hina_imui VERSION 0.1.0 LANGUAGES C)
+project(hina_imui VERSION 0.2.0 LANGUAGES C)
 
 option(HINA_IMUI_BUILD_DEMO "Build the widget demo" ${PROJECT_IS_TOP_LEVEL})
 option(HINA_IMUI_BUILD_TESTS "Build the tests" ${PROJECT_IS_TOP_LEVEL})
@@ -8,16 +8,20 @@ option(HINA_IMUI_BUILD_TESTS "Build the tests" ${PROJECT_IS_TOP_LEVEL})
 set(HINA_IMUI_ROOT "${CMAKE_CURRENT_LIST_DIR}" CACHE INTERNAL "Where hina-imui's own files are")
 
 add_library(hina_imui STATIC
-    src/im.h src/ui.h src/ui_int.h
+    src/im.h src/ui.h src/ui_int.h src/direct_c.h
     src/im.c src/ui.c src/ui_draw.c src/ui_theme.c src/ui_win.c
 )
 add_library(hina::imui ALIAS hina_imui)
 target_compile_features(hina_imui PRIVATE c_std_17)
 target_include_directories(hina_imui PUBLIC "${CMAKE_CURRENT_LIST_DIR}/src")
 target_link_libraries(hina_imui PUBLIC d2d1 dwrite ole32 uuid windowscodecs imm32 dwmapi)
-if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(hina_imui PRIVATE -Wall -Wextra)
+if(MSVC)
+    # C17's atomics are still behind a switch there. Sources are UTF-8.
+    set(_hina_imui_flags /W3 /utf-8 /experimental:c11atomics /D_CRT_SECURE_NO_WARNINGS)
+else()
+    set(_hina_imui_flags -Wall -Wextra)
 endif()
+target_compile_options(hina_imui PRIVATE ${_hina_imui_flags})
 
 # hina_imui_files(<app> [<folder>])
 # Puts the fonts, icons and themes in a "ui" folder next to the app's exe, at every build. Files in your own <folder>
@@ -44,6 +48,11 @@ endfunction()
 if(HINA_IMUI_BUILD_DEMO)
     add_executable(imui_demo WIN32 demo/demo.c)
     target_link_libraries(imui_demo PRIVATE hina::imui)
+    target_compile_features(imui_demo PRIVATE c_std_17)
+    target_compile_options(imui_demo PRIVATE ${_hina_imui_flags})
+    if(MSVC)
+        target_link_options(imui_demo PRIVATE /ENTRY:mainCRTStartup) # a window app that starts at main, not WinMain
+    endif()
     target_compile_definitions(imui_demo PRIVATE
         IMUI_FILES="${CMAKE_CURRENT_LIST_DIR}/ui" IMUI_LAYOUT="${CMAKE_CURRENT_LIST_DIR}/demo/layout.ini")
     set_target_properties(imui_demo PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/bin")
@@ -55,6 +64,8 @@ if(HINA_IMUI_BUILD_TESTS)
     file(MAKE_DIRECTORY "${_out}/files")
     add_executable(t_imui tests/t_imui.c)
     target_link_libraries(t_imui PRIVATE hina::imui)
+    target_compile_features(t_imui PRIVATE c_std_17)
+    target_compile_options(t_imui PRIVATE ${_hina_imui_flags})
     target_compile_definitions(t_imui PRIVATE IMUI_FILES="${CMAKE_CURRENT_LIST_DIR}/ui" IMUI_TEST_DIR="${_out}/files")
     set_target_properties(t_imui PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_out}")
     add_test(NAME t_imui COMMAND t_imui)

@@ -264,7 +264,7 @@ void ui_layout_load(ui *u, ui_panel *only) {
                 for (int i = 0; i < u->npanels; i++) {
                     ui_panel *q = u->panels[i];
                     if (strcmp(q->id, k) || (only && q != only)) continue;
-                    q->base = (ui_rect){a, b, c, d};
+                    q->base = (ui_rect){a, b, c, d}, q->loose = false;
                     q->stick = 0;
                     for (int t = 0; t < 4; t++)
                         if (strstr(v, sticks[t].name)) q->stick |= sticks[t].flag;

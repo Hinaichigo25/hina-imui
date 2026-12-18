@@ -3,10 +3,10 @@
  *
  *     static void frame(ui *u, double seconds, void *app) {
  *         settings *s = app;
- *         if (im_panel(u, "sound", "Sound", 252, 120, UI_TITLE_BUTTONS, 0xff5a5a)) {
- *             if (im_icon_button(u, 10, 10, "play", "Play")) play(s);
- *             im_slider(u, 10, 50, 200, &s->volume, 0, 100, "Volume");
- *             im_label(u, 10, 80, 200, UI_text, "Volume: %.0f", s->volume);
+ *         if (im_panel(u, "sound", "Sound", 252, 0, UI_TITLE_BUTTONS, 0xff5a5a)) {
+ *             if (im_icon_button(u, IM_BELOW, "play", "Play")) play(s);
+ *             im_label(u, IM_RIGHT, IM_FILL, UI_text, "Volume: %.0f", s->volume);
+ *             im_slider(u, IM_BELOW, IM_FILL, &s->volume, 0, 100, "Volume");
  *         }
  *     }
  *
@@ -18,9 +18,10 @@
  * So do slow work only when something returned true, never in every frame.
  * `seconds` is the time since the last animated frame, and 0 in all other calls.
  *
- * A widget is recognized by its panel, kind and position, so a loop needs no names. Keep positions fixed: one that moves
- * every frame would be a new widget each time (draw moving things in im_custom). A widget or panel that is not called is
- * not shown. Menus always stay. Text and arrays marked "kept" must stay valid until the next frame; the rest is copied.
+ * A widget needs no name. One at an exact position is recognized by its panel, kind and position, so keep that fixed: one
+ * that moves every frame would be a new widget each time (draw moving things in im_custom). One placed with IM_BELOW or
+ * IM_RIGHT is recognized by the variable or text it shows, so it may move when others come and go.
+ * A widget or panel that is not called is not shown. Menus always stay. Text and arrays marked "kept" must stay valid until the next frame; the rest is copied.
  */
 #ifndef HINA_IMUI_IM_H
 #define HINA_IMUI_IM_H
@@ -35,6 +36,20 @@ typedef void (*im_fn)(ui *u, double seconds, void *app);
 void im_start(ui *u, im_fn fn, void *app); /* also runs it once, so the panels exist for ui_use_layout_file */
 void im_again(ui *u);                      /* something is moving: run another frame soon */
 
+/* ---- where things go ----
+ * Every widget takes x and y inside its panel. Instead of two numbers you can write one of these:
+ *     IM_BELOW   on a new line, under everything so far
+ *     IM_RIGHT   on the same line, to the right of the last widget; a line's widgets are centered on each other
+ * Widths and heights you pass can be a number, or:
+ *     IM_FILL    up to the panel's edge, also when the panel is resized
+ *     -40        the same, but leaving 40 for what comes after it
+ *     IM_FIT     as wide as the text (labels and checkboxes)
+ * A panel with width or height 0 fits its contents. Panels the layout file does not mention are placed side by side. */
+#define IM_BELOW (-1e6f), 0.0f
+#define IM_RIGHT (-1e6f), 1.0f
+#define IM_FILL 0.0f
+#define IM_FIT (-1e6f)
+
 /* False while the panel is closed or collapsed: skip its widgets. */
 bool im_panel(ui *u, const char *id, const char *title, float w, float h, int flags, ui_rgb accent);
 bool im_is_open(ui *u, const char *id);
@@ -43,6 +58,7 @@ void im_open(ui *u, const char *id, bool open);
 /* ---- before a widget, for that one only ---- */
 void im_stick(ui *u, int flags); /* UI_GROW_X and so on */
 void im_disabled(ui *u, bool disabled);
+void im_gap(ui *u, float extra); /* more room before it, for IM_BELOW and IM_RIGHT */
 
 /* ---- widgets. tip: hover text, or NULL ---- */
 #if defined(__GNUC__)

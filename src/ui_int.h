@@ -2,14 +2,12 @@
 #ifndef HINA_IMUI_INT_H
 #define HINA_IMUI_INT_H
 
-#define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
 #endif
 #include <windows.h>
-#include <d2d1.h>
-#include <dwrite_3.h>
+#include "direct_c.h"
 #include <stdatomic.h>
 #include "ui.h"
 
@@ -21,6 +19,7 @@ enum { W_LABEL, W_ICON, W_CHECK, W_CHOICE, W_DROP, W_NUMBER, W_SLIDER, W_PROGRES
 enum { MI_ITEM, MI_SLIDER, MI_LINE };
 #define MENU_MAX 40
 #define UNDO_MAX 64
+#define LINES_MAX 64
 
 typedef struct menu_item {
     int kind;
@@ -66,6 +65,8 @@ struct ui_w {
     edit_state undo[UNDO_MAX];
     int nundo, undo_at;
     bool typing; /* the last edit was typing, so it joins the same undo step */
+    bool flow;                 /* placed with IM_BELOW or IM_RIGHT */
+    uintptr_t key;             /* what such a widget is recognized by, 0 for only its place */
     bool hidden, fresh;        /* not called in the last frame; made in this one */
     unsigned seen;             /* frame it was last called in */
     ui_w *next;
@@ -81,6 +82,8 @@ struct ui_panel {
     ui_w *first, *last;
     unsigned seen, ran;        /* frame it was last called in, and last had its widgets called in */
     bool gone;                 /* closed because it was not called, not by the user */
+    bool loose;                /* neither the layout file nor the user put it anywhere */
+    float lines[LINES_MAX];    /* height of each line of placed widgets, as of the last pass */
 };
 
 typedef struct icon_shape { ID2D1PathGeometry *g; bool fill, stroke, fill_cur, stroke_cur; ui_rgb fc, sc; float sw; } icon_shape;
@@ -105,6 +108,13 @@ struct im {                    /* im.c */
     ui_menu *menu;
     int stick;
     bool off;
+    float gap;
+    bool fit_w, fit_h;         /* the open panel takes its size from its contents */
+    struct im_flow {           /* where the next widget of the open panel goes */
+        bool any, exact, grow_x, grow_y, below_grow;
+        int line;
+        float top, h, right, bottom, widest;
+    } flow;
     bool more;                 /* this pass took a job's result: run another so everything shows it */
     im_job *jobs;
     double wake_t;             /* how long a wake has waited for a repaint */
@@ -120,6 +130,7 @@ struct ui {
     float w, h, scale;         /* logical size, device pixels per logical pixel */
     float base_w, base_h, min_w, min_h;
     ui_panel *panels[48];      /* back to front */
+    ui_panel *made[48];        /* in the order they were made */
     int npanels;
     ui_panel *active;
     ui_menu *menus[12];
@@ -194,6 +205,8 @@ void ui_event(ui *u, int kind, const void *what); /* the user changed this widge
 /* ui.c */
 ui_w *ui_add(ui_panel *p, ui_w *after, int type, ui_rect r); /* after NULL: first */
 ui_panel *ui_panel_add(ui *u, const char *id, const char *title, float w, float h, int flags, ui_rgb accent);
+float ui_title_h(const ui_panel *p);
+void ui_place_loose(ui *u);
 void ui_panel_show(ui_panel *p, bool show);
 ui_menu *ui_menu_add(ui *u, const char *title);
 ui_menu *ui_menu_popup(ui *u);               /* not in the menu bar */

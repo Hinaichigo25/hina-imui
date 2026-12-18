@@ -6,11 +6,11 @@ typedef struct app { double volume; int plays; } app;
 static void frame(ui *u, double seconds, void *data) {
     app *a = data;
     (void)seconds;
-    if (!im_panel(u, "sound", "Sound", 252, 120, 0, 0xff5a5a)) return;
-    if (im_icon_button(u, 10, 10, "play", "Play")) a->plays++;
-    im_label(u, 54, 16, 180, UI_text, "Plays: %d", a->plays);
-    im_slider(u, 10, 56, 160, &a->volume, 0, 100, "Volume");
-    im_label(u, 182, 54, 60, UI_text_dim, "%.0f", a->volume);
+    if (!im_panel(u, "sound", "Sound", 252, 0, 0, 0xff5a5a)) return;
+    if (im_icon_button(u, IM_BELOW, "play", "Play")) a->plays++;
+    im_label(u, IM_RIGHT, IM_FILL, UI_text, "Plays: %d", a->plays);
+    im_slider(u, IM_BELOW, -46, &a->volume, 0, 100, "Volume");
+    im_label(u, IM_RIGHT, 40, UI_text_dim, "%.0f", a->volume);
 }
 
 int main(void) {

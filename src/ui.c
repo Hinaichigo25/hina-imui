@@ -83,13 +83,13 @@ ui_rect ui_panel_rect(const ui_panel *p) {
     if (p->collapsed) r.h = p->u->th.title_height;
     return r;
 }
-static float title_h(const ui_panel *p) { return p->flags & UI_NO_TITLE ? 0 : p->u->th.title_height; }
+float ui_title_h(const ui_panel *p) { return p->flags & UI_NO_TITLE ? 0 : p->u->th.title_height; }
 ui_rect ui_w_rect(const ui_w *w) {
     const ui_panel *p = w->p;
     ui_rect pr = ui_panel_rect(p), r = w->r;
     if (p->collapsed) pr.h = full_rect(p).h;
     r = anchored(r, pr.w - p->dw, pr.h - p->dh, w->stick);
-    r.x += pr.x, r.y += pr.y + title_h(p);
+    r.x += pr.x, r.y += pr.y + ui_title_h(p);
     return r;
 }
 ui_rect ui_where(const ui_w *w) { return ui_w_rect(w); }
@@ -302,10 +302,21 @@ ui_panel *ui_panel_add(ui *u, const char *id, const char *title, float w, float 
     p->u = u, p->dw = w, p->dh = h, p->flags = flags, p->accent = accent, p->visible = 1;
     snprintf(p->id, sizeof p->id, "%s", id);
     snprintf(p->title, sizeof p->title, "%s", title);
-    float c = 24 + 24 * (float)(u->npanels % 12);
-    p->base = (ui_rect){c, c + 24, w, h};
+    p->base = (ui_rect){24, 48, w, h}, p->loose = true;
+    u->made[u->npanels] = p;
     u->panels[u->npanels++] = p;
     return p;
+}
+/* Puts panels nobody has placed in columns, left to right. Closed ones keep their place, so nothing jumps. */
+void ui_place_loose(ui *u) {
+    float gap = u->th.gap, bar = ui_bar_h(u), top = bar ? ceilf((bar + 6) / u->th.grid) * u->th.grid : gap, x = gap, y = top, widest = 0;
+    for (int i = 0; i < u->npanels; i++) {
+        ui_panel *p = u->made[i];
+        if (!p->loose) continue;
+        if (y > top && y + p->base.h > u->base_h - 12) x += widest + gap, y = top, widest = 0;
+        if (p->base.x != x || p->base.y != y) p->base.x = x, p->base.y = y, u->dirty = true;
+        y = ceilf((y + p->base.h + gap) / u->th.grid) * u->th.grid, widest = fmaxf(widest, p->base.w);
+    }
 }
 static void raise_panel(ui *u, ui_panel *p) {
     u->active = p;
@@ -555,7 +566,7 @@ static int text_at(ui *u, ui_w *w, float x) {
     BOOL trail, in;
     DWRITE_HIT_TEST_METRICS m;
     IDWriteTextLayout_HitTestPoint(l, (x - ui_w_rect(w).x - 6 + w->view_x) * u->scale, 1, &trail, &in, &m);
-    IDWriteTextLayout_Release(l);
+    IUnknown_Release((IUnknown *)l);
     return (int)(m.textPosition + (trail ? m.length : 0));
 }
 void ui_type(ui *u, const wchar_t *s) {
@@ -713,6 +724,7 @@ static int edge_at(ui *u, float x, float y, ui_panel **which) {
 }
 static void place(ui_panel *p, ui_rect r) {
     ui_rect c = ui_panel_rect(p);
+    if (r.x != c.x || r.y != c.y || r.w != c.w || r.h != c.h) p->loose = false;
     p->base.x += r.x - c.x, p->base.y += r.y - c.y, p->base.w += r.w - c.w;
     if (!p->collapsed) p->base.h += r.h - c.h;
 }
@@ -720,10 +732,10 @@ static void smallest(const ui_panel *p, float *mw, float *mh) { /* keeps every w
     *mw = 120, *mh = p->u->th.title_height + 24;
     for (const ui_w *w = p->first; w; w = w->next) {
         ui_rect r = w->r;
-        float right = p->dw - r.x - r.w, below = p->dh - title_h(p) - r.y - r.h;
+        float right = p->dw - r.x - r.w, below = p->dh - ui_title_h(p) - r.y - r.h;
         float x = w->stick & UI_GROW_X ? r.x + fminf(r.w, 80) + right : w->stick & UI_STICK_RIGHT ? r.w + right : r.x + r.w + 8;
         float y = w->stick & UI_GROW_Y ? r.y + fminf(r.h, 60) + below : w->stick & UI_STICK_BOTTOM ? r.h + below : r.y + r.h + 8;
-        *mw = fmaxf(*mw, x), *mh = fmaxf(*mh, y + title_h(p));
+        *mw = fmaxf(*mw, x), *mh = fmaxf(*mh, y + ui_title_h(p));
     }
     *mw = fminf(*mw, p->dw), *mh = fminf(*mh, p->dh);
 }
@@ -872,7 +884,7 @@ void ui_mouse_down(ui *u, float x, float y, int clicks, int mods) {
     }
     if (!(p->flags & UI_NO_TITLE)) raise_panel(u, p);
     ui_rect pr = ui_panel_rect(p);
-    if (y < pr.y + title_h(p)) {
+    if (y < pr.y + ui_title_h(p)) {
         if (p->flags & UI_TITLE_BUTTONS && ui_in(ui_title_button(p, 1), x, y)) ui_panel_show(p, false);
         else if (p->flags & UI_TITLE_BUTTONS && (ui_in(ui_title_button(p, 0), x, y) || clicks == 2)) p->collapsed = !p->collapsed;
         else if (!u->locked) drag_start(u, p, x, y);
