@@ -7,12 +7,23 @@
 
 static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
 
+bool ui_copy(char *to, size_t cap, const char *s) {
+    size_t n = strnlen(s, cap);
+    if (n == cap)
+        for (n = cap - 1; n && ((unsigned char)s[n] & 0xc0) == 0x80;) n--;
+    if (!strncmp(to, s, n) && !to[n]) return false;
+    memcpy(to, s, n);
+    to[n] = 0;
+    return true;
+}
+
 /* ---- app ---- */
 ui *ui_create(const char *font_dir, const char *icon_dir) {
     ui *u = calloc(1, sizeof *u);
     if (!u) return NULL;
     ui_theme_default(&u->th);
-    u->scale = 1;
+    u->scale = u->faded = 1;
+    u->normal_w = 1000, u->normal_h = 700;
     u->w = u->base_w = 1000, u->h = u->base_h = 700, u->min_w = 400, u->min_h = 300;
     u->mx = u->my = -1000;
     u->pop_hot = u->pop_drag = -1;
@@ -43,13 +54,27 @@ void ui_destroy(ui *u) {
     }
     for (int i = 0; i < u->nmenus; i++) free(u->menus[i]);
     for (int i = 0; i < u->npopups; i++) free(u->popups[i]);
+    ui_pictures_free(u);
     ui_gfx_free(u);
     free(u);
 }
 ui_theme *ui_get_theme(ui *u) { return &u->th; }
 void ui_changed(ui *u) { u->dirty = true; }
 void ui_set_locked(ui *u, bool locked) { u->locked = locked; }
-void ui_set_title(ui *u, const char *title) { snprintf(u->title, sizeof u->title, "%s", title), u->dirty = true; }
+void ui_set_title(ui *u, const char *title) { if (ui_copy(u->title, sizeof u->title, title)) u->retitle = u->dirty = true; }
+void ui_set_taskbar_title(ui *u, const char *title) { if (ui_copy(u->taskbar, sizeof u->taskbar, title ? title : "")) u->retitle = true; }
+void ui_set_size(ui *u, float w, float h, float min_w, float min_h) {
+    u->min_w = min_w, u->min_h = min_h;
+    u->normal_w = fmaxf(w, min_w), u->normal_h = fmaxf(h, min_h);
+    u->resize = true;
+    if (!u->hwnd) ui_resize(u, u->normal_w, u->normal_h);
+}
+void ui_get_size(const ui *u, float *w, float *h) { *w = u->normal_w, *h = u->normal_h; }
+bool ui_is_maximized(const ui *u) { return u->full_now ? u->before.showCmd == SW_SHOWMAXIMIZED : u->maximized; }
+bool ui_is_fullscreen(const ui *u) { return u->full; }
+void *ui_window(const ui *u) { return u->hwnd; }
+void ui_quit(ui *u) { if (u->hwnd) PostMessageW(u->hwnd, WM_CLOSE, 0, 0); }
+void ui_set_mods(ui *u, int mods) { u->mods = mods; }
 void ui_use_theme_file(ui *u, const char *path) {
     ui_watch_file(&u->wtheme, path);
     ui_theme_load(&u->th, path);
@@ -58,10 +83,14 @@ void ui_use_theme_file(ui *u, const char *path) {
 void ui_use_layout_file(ui *u, const char *path) {
     ui_watch_file(&u->wlayout, path);
     ui_layout_load(u, NULL);
-    u->w = u->base_w, u->h = u->base_h;
+    u->w = u->normal_w = u->base_w, u->h = u->normal_h = u->base_h;
     u->dirty = true;
 }
-void ui_resize(ui *u, float w, float h) { u->w = w, u->h = h, u->dirty = true; }
+void ui_resize(ui *u, float w, float h) {
+    u->w = w, u->h = h, u->dirty = true;
+    for (int i = 0; i < u->npanels; i++)
+        if (u->panels[i]->flags & UI_DIALOG && !u->panels[i]->moved) u->panels[i]->center = true;
+}
 
 /* ---- geometry ---- */
 bool ui_in(ui_rect r, float x, float y) { return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h; }
@@ -98,14 +127,19 @@ ui_rect ui_title_button(const ui_panel *p, int i) {
     float h = p->u->th.title_height, s = h - 6;
     return (ui_rect){r.x + r.w - (float)(2 - i) * (s + 4) - 1, r.y + 3, s, s};
 }
-float ui_frame_w(const ui *u) { return u->title[0] && !u->maximized ? u->th.frame : 0; }
-float ui_bar_h(const ui *u) { return u->nmenus || u->title[0] ? ui_frame_w(u) + u->th.row_height + 6 : 0; }
+static bool own_bar(const ui *u) { return u->title[0] && !u->full; }
+float ui_frame_w(const ui *u) { return own_bar(u) && !u->maximized ? u->th.frame : 0; }
+float ui_bar_h(const ui *u) { return !u->full && (u->nmenus || u->title[0]) ? ui_frame_w(u) + u->th.row_height + 6 : 0; }
+ui_rect ui_body(const ui *u) {
+    float f = ui_frame_w(u), b = ui_bar_h(u);
+    return (ui_rect){f, b, fmaxf(8, u->w - 2 * f), fmaxf(8, u->h - b - f)};
+}
 ui_rect ui_window_button(const ui *u, int cmd) {
     float f = ui_frame_w(u), s = u->th.row_height - 4, h = ui_bar_h(u) - f;
     return (ui_rect){u->w - f - 2 - (float)(UI_CLOSE + 1 - cmd) * (s + 6), f + floorf((h - s) / 2), s, s};
 }
 static int window_button_at(const ui *u, float x, float y) {
-    for (int c = UI_MINIMIZE; u->title[0] && c <= UI_CLOSE; c++)
+    for (int c = UI_MINIMIZE; own_bar(u) && c <= UI_CLOSE; c++)
         if (ui_in(ui_window_button(u, c), x, y)) return c;
     return UI_NO_COMMAND;
 }
@@ -124,7 +158,7 @@ static int edges_at(ui_rect r, float x, float y, float out, float in, float corn
     return e;
 }
 int ui_frame_hit(ui *u, float x, float y) {
-    if (!u->title[0]) return 0;
+    if (!own_bar(u)) return 0;
     int e = u->maximized ? 0 : edges_at((ui_rect){0, 0, u->w, u->h}, x, y, 0, fmaxf(5, u->th.frame), 14);
     if (e) return e;
     if (y >= ui_bar_h(u) || u->open || u->drop || window_button_at(u, x, y)) return 0;
@@ -137,7 +171,9 @@ int ui_cursor(const ui *u) {
     bool we = u->edge & (UI_EDGE_L | UI_EDGE_R), ns = u->edge & (UI_EDGE_T | UI_EDGE_B);
     if (we && ns) return !(u->edge & UI_EDGE_L) == !(u->edge & UI_EDGE_T) ? UI_SIZE_NWSE : UI_SIZE_NESW;
     if (we || ns) return we ? UI_SIZE_WE : UI_SIZE_NS;
-    return u->hot && u->hot->type == W_TEXT && u->hot->enabled ? UI_IBEAM : UI_ARROW;
+    const ui_w *w = u->capture ? u->capture : u->hot;
+    if (!w || !w->enabled) return UI_ARROW;
+    return w->cursor != UI_ARROW ? w->cursor : u->hot && u->hot->type == W_TEXT ? UI_IBEAM : UI_ARROW;
 }
 
 void ui_tag_rects(ui_w *w, ui_rect *o) {
@@ -296,6 +332,19 @@ static void pop_pick(ui *u, int i) {
 }
 
 /* ---- panels ---- */
+ui_panel *ui_modal(const ui *u) {
+    ui_panel *p = u->npanels ? u->panels[u->npanels - 1] : NULL; /* to_front keeps it there */
+    return p && p->visible && p->flags & UI_MODAL ? p : NULL;
+}
+static void to_front(ui *u, ui_panel *p) { /* but a modal one stays in front of the others */
+    int i = 0;
+    while (i < u->npanels && u->panels[i] != p) i++;
+    for (; i + 1 < u->npanels; i++) {
+        const ui_panel *next = u->panels[i + 1];
+        if (next->visible && next->flags & UI_MODAL && !(p->visible && p->flags & UI_MODAL)) break;
+        u->panels[i] = u->panels[i + 1], u->panels[i + 1] = p;
+    }
+}
 ui_panel *ui_panel_add(ui *u, const char *id, const char *title, float w, float h, int flags, ui_rgb accent) {
     ui_panel *p = u->npanels < 48 ? calloc(1, sizeof *p) : NULL;
     if (!p) return NULL;
@@ -305,6 +354,7 @@ ui_panel *ui_panel_add(ui *u, const char *id, const char *title, float w, float 
     p->base = (ui_rect){24, 48, w, h}, p->loose = true;
     u->made[u->npanels] = p;
     u->panels[u->npanels++] = p;
+    to_front(u, p);
     return p;
 }
 /* Puts panels nobody has placed in columns, left to right. Closed ones keep their place, so nothing jumps. */
@@ -320,20 +370,33 @@ void ui_place_loose(ui *u) {
 }
 static void raise_panel(ui *u, ui_panel *p) {
     u->active = p;
-    int i = 0;
-    while (i < u->npanels && u->panels[i] != p) i++;
-    for (; i + 1 < u->npanels; i++) u->panels[i] = u->panels[i + 1];
-    u->panels[u->npanels - 1] = p;
+    to_front(u, p);
     u->dirty = true;
+}
+static void focus_on(ui *u, ui_w *w, bool keyboard);
+void ui_release(ui *u) {
+    u->open = NULL, u->drop = NULL, u->pop_hot = u->pop_drag = -1;
+    u->capture = u->hot = NULL;
+    if (u->focus && u->focus->comp) free(u->focus->comp), u->focus->comp = NULL;
+    u->tip[0] = 0, u->tip_on = false;
+    ui_drag_end(u);
 }
 void ui_panel_show(ui_panel *p, bool show) {
     ui *u = p->u;
+    bool was = p->visible;
     p->visible = show;
     if (show) p->collapsed = 0, raise_panel(u, p);
     else {
         if (u->active == p) u->active = NULL;
         if (u->focus && u->focus->p == p) u->focus = NULL;
         if (u->hot && u->hot->p == p) u->hot = NULL;
+        if (was && p->flags & UI_MODAL) { /* behind those still open, and the keyboard goes back to where it was */
+            const ui_w *b = p->back;
+            for (int i = u->npanels - 1; i > 0; i--)
+                if (u->panels[i] == p && u->panels[i - 1]->visible && u->panels[i - 1]->flags & UI_MODAL) u->panels[i] = u->panels[i - 1], u->panels[i - 1] = p;
+            if (b && !b->hidden && b->enabled && b->p->visible && !b->p->collapsed) focus_on(u, p->back, p->back_tab);
+            p->back = NULL;
+        }
     }
     u->dirty = true;
 }
@@ -606,8 +669,9 @@ void ui_set_text(ui_w *w, const char *text) {
 
 /* ---- input ---- */
 static ui_panel *panel_at(ui *u, float x, float y) {
+    const ui_panel *d = ui_modal(u);
     for (int i = u->npanels - 1; i >= 0; i--)
-        if (u->panels[i]->visible && ui_in(ui_panel_rect(u->panels[i]), x, y)) return u->panels[i];
+        if (u->panels[i]->visible && ui_in(ui_panel_rect(u->panels[i]), x, y)) return d && u->panels[i] != d ? NULL : u->panels[i];
     return NULL;
 }
 static ui_w *widget_at(ui *u, float x, float y) {
@@ -622,11 +686,11 @@ static void tip_for(ui *u, char *out, size_t cap) {
     const ui_w *w = u->hot;
     out[0] = 0;
     if (!w || u->open || u->drop) return;
-    if (w->type == W_ICON || w->type == W_SLIDER || w->type == W_TOGGLE || w->type == W_KNOB || w->type == W_RANGE) snprintf(out, cap, "%s", w->text);
+    if (w->type == W_ICON || w->type == W_SLIDER || w->type == W_TOGGLE || w->type == W_KNOB || w->type == W_RANGE) ui_copy(out, cap, w->text);
     if (w->type == W_CHOICE) {
         ui_rect r = ui_w_rect(w);
         int i = (int)((u->mx - r.x) / (r.w / (float)w->nitems));
-        if (i >= 0 && i < w->nitems) snprintf(out, cap, "%s", w->tips[i]);
+        if (i >= 0 && i < w->nitems) ui_copy(out, cap, w->tips[i]);
     }
 }
 static void slide_range(ui_w *w, float x, int part) {
@@ -648,11 +712,29 @@ static bool high_half(const ui_w *w, float x) { /* nearer to the range's high ha
     ui_rect r = ui_w_rect(w);
     return x >= r.x + 4 + (float)(((w->val + w->val2) / 2 - w->lo) / (w->hi - w->lo)) * (r.w - 8);
 }
+static bool takes_focus(const ui_w *w) {
+    return w->enabled && !w->hidden && w->type != W_LABEL && w->type != W_PROGRESS && w->type != W_CUSTOM && w->type != W_TAGS && w->type != W_METER;
+}
 static void focus_on(ui *u, ui_w *w, bool keyboard) {
     if (u->focus && u->focus != w && u->focus->comp) free(u->focus->comp), u->focus->comp = NULL;
-    u->focus = w, u->focus_ring = keyboard;
+    u->focus = w, u->focus_ring = u->by_tab = keyboard;
     u->caret_on = true, u->blink_t = 0, u->dirty = true;
     if (w) u->active = w->p;
+}
+void ui_focus(ui_w *w, int bytes) {
+    ui *u = w->p->u;
+    if (!takes_focus(w)) return;
+    focus_on(u, w, w->type != W_TEXT);
+    if (w->type != W_TEXT) return;
+    int n = w->len;
+    if (bytes >= 0) { /* in UTF-16 units */
+        char *s = malloc((size_t)w->len * 3 + 1);
+        int len = s ? (int)ui_get_text(w, s, (size_t)w->len * 3 + 1) : 0;
+        n = len && bytes ? MultiByteToWideChar(CP_UTF8, 0, s, bytes < len ? bytes : len, NULL, 0) : 0;
+        free(s);
+    }
+    w->anchor = 0, w->caret = n < w->len ? n : w->len, w->typing = false;
+    follow(u, w);
 }
 static void slide(ui_w *w, float x) {
     ui_rect r = ui_w_rect(w);
@@ -663,12 +745,17 @@ static void bump(ui_w *w, double by) {
     double v = clampd(w->val + by, w->lo, w->hi);
     if (v != w->val) w->val = v, changed(w);
 }
-static void list_pick(ui_w *w, int r) {
+static void list_pick(ui_w *w, int r, int did) {
+    ui *u = w->p->u;
     if (!w->rows) return;
     r = r < 0 ? 0 : r >= w->rows ? w->rows - 1 : r;
     list_show(w, r);
-    if (r != (int)w->val) w->val = r, changed(w);
-    w->p->u->dirty = true;
+    bool other = r != (int)w->val;
+    u->dirty = true;
+    if (!other && did == UI_ROW_KEY) return; /* already at the end */
+    w->val = r, u->im.did = did;
+    ui_event(u, other ? EV_CHANGE : EV_ROW, w);
+    u->im.did = UI_ROW_NONE;
 }
 static void list_held(ui *u, ui_w *w) { /* arrows and track repeat while held */
     double rh = (double)u->th.row_height, page = (double)ui_list_body(w).h - rh;
@@ -711,11 +798,13 @@ static uintptr_t hover_spot(ui *u) {
  * Edges land on a fine grid. While dragging, lines show everything the panel lines up with. */
 static int edge_at(ui *u, float x, float y, ui_panel **which) {
     if (u->locked || y < ui_bar_h(u)) return 0;
+    const ui_panel *d = ui_modal(u);
     for (int i = u->npanels - 1; i >= 0; i--) {
         ui_panel *p = u->panels[i];
         if (!p->visible) continue;
+        if (d && p != d) return 0;
         ui_rect r = ui_panel_rect(p);
-        int e = p->flags & UI_NO_TITLE ? 0 : edges_at(r, x, y, 5, 3, 12);
+        int e = p->flags & UI_NO_TITLE || p->fixed ? 0 : edges_at(r, x, y, 5, 3, 12);
         if (p->collapsed) e &= UI_EDGE_L | UI_EDGE_R;
         if (e) return *which = p, e;
         if (ui_in(r, x, y)) return 0;
@@ -724,7 +813,7 @@ static int edge_at(ui *u, float x, float y, ui_panel **which) {
 }
 static void place(ui_panel *p, ui_rect r) {
     ui_rect c = ui_panel_rect(p);
-    if (r.x != c.x || r.y != c.y || r.w != c.w || r.h != c.h) p->loose = false;
+    if (r.x != c.x || r.y != c.y || r.w != c.w || r.h != c.h) p->loose = p->center = false, p->moved = true;
     p->base.x += r.x - c.x, p->base.y += r.y - c.y, p->base.w += r.w - c.w;
     if (!p->collapsed) p->base.h += r.h - c.h;
 }
@@ -810,9 +899,9 @@ static void drag_to(ui *u, float x, float y) {
 }
 
 void ui_mouse_move(ui *u, float x, float y) {
-    bool busy = u->open || u->drop || u->drag || u->capture || u->tip_on;
+    bool busy = u->open || u->drop || u->drag || (u->capture && !u->capture->canvas) || u->tip_on, moved = x != u->mx || y != u->my;
     u->mx = x, u->my = y;
-    char tip[128];
+    char tip[sizeof u->tip];
     if (u->pop_drag >= 0 && u->open) {
         pop_slide(u, u->pop_drag, x);
     } else if (u->open || u->drop) {
@@ -827,7 +916,11 @@ void ui_mouse_move(ui *u, float x, float y) {
         u->hot = widget_at(u, x, y) == w ? w : NULL;
         if (w->type == W_SLIDER) slide(w, x);
         if (w->type == W_RANGE) slide_range(w, x, u->part);
-        if (w->type == W_CUSTOM) across(w, x);
+        if (w->canvas) {
+            float dx = x - u->drag_x, dy = y - u->drag_y;
+            u->drag_x = x, u->drag_y = y;
+            if (dx != 0 || dy != 0) ui_mouse_event(w, MOUSE_DRAG, dx, dy);
+        } else if (w->type == W_CUSTOM) across(w, x);
         if (w->type == W_KNOB) set_to(w, u->grab_val + (double)(x - u->drag_x + u->drag_y - y) / 150 * (w->hi - w->lo));
         if (w->type == W_TEXT) w->caret = text_at(u, w, x), follow(u, w);
         if (w->type == W_LIST && u->part == 1) {
@@ -846,9 +939,11 @@ void ui_mouse_move(ui *u, float x, float y) {
     }
     uintptr_t spot = hover_spot(u);
     if (busy || spot != u->spot) u->spot = spot, u->dirty = true;
+    if (moved && u->im.follow) ui_frame_now(u);
 }
 
 void ui_mouse_down(ui *u, float x, float y, int clicks, int mods) {
+    u->mods = mods;
     place_bar(u);
     ui_mouse_move(u, x, y);
     u->dirty = true;
@@ -865,7 +960,7 @@ void ui_mouse_down(ui *u, float x, float y, int clicks, int mods) {
         pop_close(u);
         if (same) return; /* a second click on the title only closes */
     }
-    for (int i = 0; i < u->nmenus; i++)
+    for (int i = 0; i < u->nmenus && !ui_modal(u); i++)
         if (ui_in(u->menus[i]->bar, x, y)) {
             u->open = u->menus[i], u->pop_hot = -1;
             return;
@@ -877,6 +972,7 @@ void ui_mouse_down(ui *u, float x, float y, int clicks, int mods) {
         return;
     }
     ui_panel *p = panel_at(u, x, y);
+    if (!p && ui_modal(u)) return;
     if (!p) {
         focus_on(u, NULL, false);
         u->active = NULL;
@@ -886,14 +982,21 @@ void ui_mouse_down(ui *u, float x, float y, int clicks, int mods) {
     ui_rect pr = ui_panel_rect(p);
     if (y < pr.y + ui_title_h(p)) {
         if (p->flags & UI_TITLE_BUTTONS && ui_in(ui_title_button(p, 1), x, y)) ui_panel_show(p, false);
-        else if (p->flags & UI_TITLE_BUTTONS && (ui_in(ui_title_button(p, 0), x, y) || clicks == 2)) p->collapsed = !p->collapsed;
-        else if (!u->locked) drag_start(u, p, x, y);
+        else if (p->flags & UI_TITLE_BUTTONS && !(p->flags & UI_MODAL) && (ui_in(ui_title_button(p, 0), x, y) || clicks == 2)) p->collapsed = !p->collapsed;
+        else if (!u->locked && !p->fixed) drag_start(u, p, x, y);
         return;
     }
     ui_w *w = widget_at(u, x, y);
     if (!w || !w->enabled || w->type == W_PROGRESS || w->type == W_METER || (w->type == W_CUSTOM && !w->clickable)) {
         focus_on(u, NULL, false);
         u->active = p;
+        return;
+    }
+    if (w->canvas) { /* the keyboard stays with the app's shortcuts */
+        focus_on(u, NULL, false);
+        u->active = p;
+        if (clicks != 2) u->capture = u->hot = w, u->drag_x = x, u->drag_y = y;
+        ui_mouse_event(w, clicks == 2 ? MOUSE_DOUBLE : MOUSE_DOWN, 0, 0);
         return;
     }
     focus_on(u, w, false);
@@ -947,7 +1050,7 @@ void ui_mouse_down(ui *u, float x, float y, int clicks, int mods) {
                     break;
                 }
             }
-            list_pick(w, i);
+            list_pick(w, i, clicks == 2 ? UI_ROW_DOUBLE : UI_ROW_CLICK);
         } else if (col_at(w, x, y) >= 0) {
             int c = col_at(w, x, y);
             w->sort_desc = c == w->sort_col && !w->sort_desc, w->sort_col = c;
@@ -973,6 +1076,7 @@ void ui_mouse_up(ui *u, float x, float y) {
     ui_drag_end(u);
     u->capture = NULL;
     u->hover_t = 0;
+    if (w && w->canvas) ui_mouse_event(w, MOUSE_UP, 0, 0), w = NULL;
     if (w && widget_at(u, x, y) == w) {
         if (w->type == W_CHECK || w->type == W_TOGGLE) w->val = !w->val;
         if (w->type == W_CHECK || w->type == W_TOGGLE || w->type == W_ICON) changed(w);
@@ -992,19 +1096,26 @@ void ui_mouse_right(ui *u, float x, float y) {
     ui_w *w = u->hot;
     if (!w || !w->menu || !w->menu->n || !w->enabled) return;
     if (!(w->p->flags & UI_NO_TITLE)) raise_panel(u, w->p);
-    focus_on(u, w, false);
+    focus_on(u, w->canvas ? NULL : w, false);
     if (w->type == W_LIST) {
         ui_rect b = ui_list_body(w);
         int i = (int)(((double)(y - b.y) + w->scroll) / (double)u->th.row_height);
         if (!ui_in(b, x, y) || i >= w->rows) return;
-        list_pick(w, i);
+        list_pick(w, i, UI_ROW_RIGHT);
     }
     open_popup(u, w->menu, x, y);
+}
+
+void ui_mouse_middle(ui *u, float x, float y) {
+    if (u->open || u->drop || u->capture || u->drag) return;
+    ui_mouse_move(u, x, y);
+    if (u->hot && u->hot->canvas && u->hot->enabled) ui_mouse_event(u->hot, MOUSE_MIDDLE, 0, 0);
 }
 
 void ui_wheel(ui *u, float notches) {
     ui_w *w = u->hot;
     if (u->open || u->drop || !w || !w->enabled) return;
+    if (w->canvas) ui_mouse_event(w, MOUSE_WHEEL, 0, notches);
     if (w->type == W_LIST) {
         w->scroll_to = clampd(w->scroll_to - (double)(notches * 3 * u->th.row_height), 0, list_max(w));
         u->dirty = true;
@@ -1013,9 +1124,6 @@ void ui_wheel(ui *u, float notches) {
     if (w->type == W_KNOB) bump(w, (double)notches * (w->hi - w->lo) / 50);
 }
 
-static bool takes_focus(const ui_w *w) {
-    return w->enabled && !w->hidden && w->type != W_LABEL && w->type != W_PROGRESS && w->type != W_CUSTOM && w->type != W_TAGS && w->type != W_METER;
-}
 static void tab(ui *u, int dir) {
     /* every focusable widget in visible panels, in the order the panels were added by position */
     ui_w *all[256];
@@ -1030,7 +1138,7 @@ static void tab(ui *u, int dir) {
             ps[j] = ps[j - 1], ps[j - 1] = t;
         }
     for (int i = 0; i < u->npanels; i++)
-        if (ps[i]->visible && !ps[i]->collapsed)
+        if (ps[i]->visible && !ps[i]->collapsed && (!ui_modal(u) || ps[i] == ui_modal(u)))
             for (ui_w *w = ps[i]->first; w && n < 256; w = w->next)
                 if (takes_focus(w)) {
                     if (w == u->focus) at = n;
@@ -1073,7 +1181,9 @@ bool ui_key(ui *u, int vk, int mods) {
         if ((vk == VK_RETURN || vk == VK_SPACE) && h >= 0) pop_pick(u, h);
         return true;
     }
-    if (vk == VK_F10 && !(mods & UI_SHIFT) && u->nmenus) {
+    if (ui_shortcut(u, vk, mods)) return true;
+    if (mods & UI_ALT && !(mods & UI_CTRL)) return false; /* Windows' own: Alt+F4, Alt+Space */
+    if (vk == VK_F10 && !(mods & UI_SHIFT) && u->nmenus && !u->full && !ui_modal(u)) {
         place_bar(u);
         u->open = u->menus[0], u->pop_hot = 0;
         return true;
@@ -1120,10 +1230,11 @@ bool ui_key(ui *u, int vk, int mods) {
             if (ui_node_has_kids(w, n) && (go || w->open[n] == (vk == VK_LEFT))) tree_flip(w, i);
             else if (vk == VK_LEFT && w->nodes[n].depth > 0) { /* already closed: go to the folder it is in */
                 while (i > 0 && w->nodes[w->map[i]].depth >= w->nodes[n].depth) i--;
-                list_pick(w, i);
-            }
+                list_pick(w, i, UI_ROW_KEY);
+            } else if (vk == VK_RETURN) list_pick(w, i, UI_ROW_ENTER);
             return true;
         }
+        if (vk == VK_RETURN && w->rows) return list_pick(w, (int)w->val, UI_ROW_ENTER), true;
         int r = (int)w->val, page = (int)(ui_list_body(w).h / u->th.row_height) - 1;
         if (vk == VK_UP) r--;
         else if (vk == VK_DOWN) r++;
@@ -1132,18 +1243,25 @@ bool ui_key(ui *u, int vk, int mods) {
         else if (vk == VK_HOME) r = 0;
         else if (vk == VK_END) r = w->rows - 1;
         else return false;
-        list_pick(w, r);
+        list_pick(w, r, UI_ROW_KEY);
         return true;
     }
     default: return false;
     }
 }
 
+void ui_set_fullscreen(ui *u, bool on) {
+    if (on == u->full) return;
+    u->full = on, u->open = NULL, u->drop = NULL, u->dirty = true;
+    place_bar(u);
+}
+
 void ui_tick(ui *u, double s) {
     place_bar(u);
-    if (u->im.fn && u->animate) {
-        u->im.time += s, u->dirty = true; /* the next repaint runs the frame */
-        if (u->im.time > 0.1) ui_frame_now(u); /* minimized: nothing repaints, but time goes on */
+    if (u->im.fn && (u->animate || u->im.due > 0)) {
+        u->im.time += s, u->dirty |= u->animate; /* the next repaint runs the frame */
+        double most = u->animate ? 0.1 : u->im.due - 1e-6;
+        if (u->im.time > most) u->dirty = true, ui_frame_now(u); /* minimized: nothing repaints, but time goes on */
     }
     if (atomic_exchange(&u->im.news, false)) u->dirty = true;
     if (atomic_load(&u->im.wake)) {

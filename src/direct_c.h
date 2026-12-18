@@ -106,6 +106,14 @@ CALL(HRESULT, d2_CreateGradientStopCollection, 9, (ID2D1RenderTarget *self, cons
 CALL(HRESULT, d2_CreateLinearGradientBrush, 10, (ID2D1RenderTarget *self,
       const D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES *line, const D2D1_BRUSH_PROPERTIES *how, ID2D1GradientStopCollection *stops,
       ID2D1LinearGradientBrush **out), (self, line, how, stops, out))
+CALL(HRESULT, d2_CreateBitmap, 4, (ID2D1RenderTarget *self, D2D1_SIZE_U size, const void *pixels, UINT32 pitch,
+      const D2D1_BITMAP_PROPERTIES *how, ID2D1Bitmap **out), (self, size, pixels, pitch, how, out))
+CALL(UINT32, d2_GetMaximumBitmapSize, 55, (ID2D1RenderTarget *self), (self))
+/* This one is of the newer ID2D1DeviceContext, which every render target also is since Windows 8: it scales down well. */
+enum { D2_NEAREST = 0, D2_LINEAR = 1, D2_HIGH_QUALITY = 5 };
+static const GUID IID_ui_DeviceContext = {0xe8f7fe7a, 0x191c, 0x466d, {0xad, 0x95, 0x97, 0x56, 0x78, 0xbd, 0xa9, 0x98}};
+CALLV(d2_DrawBitmap, 85, (void *self, ID2D1Bitmap *b, const D2D1_RECT_F *to, FLOAT opacity, int how, const D2D1_RECT_F *from,
+      const void *perspective), (self, b, to, opacity, how, from, perspective))
 CALLV(d2_DrawLine, 15, (ID2D1RenderTarget *self, D2D1_POINT_2F a, D2D1_POINT_2F b, ID2D1Brush *brush,
       FLOAT width, ID2D1StrokeStyle *style), (self, a, b, brush, width, style))
 CALLV(d2_FillRectangle, 17, (ID2D1RenderTarget *self, const D2D1_RECT_F *r, ID2D1Brush *brush), (self, r, brush))

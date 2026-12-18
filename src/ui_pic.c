@@ -1,0 +1,183 @@
+/* ui_pic.c - pictures from memory: uploading them to the graphics card, very large ones in parts, and drawing them. */
+#include "ui_int.h"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+struct ui_picture {
+    ui *u;
+    ui_picture *next;
+    const uint8_t *px;         /* the app's */
+    int w, h;
+    bool alpha;
+    ID2D1Bitmap *bmp;          /* what is on the graphics card, for the target `on` */
+    ID2D1RenderTarget *on;
+    float area[4];             /* the part of the picture it shows: x, y, w, h */
+    bool reduced;              /* with fewer pixels than that part has */
+};
+
+static void drop(ui_picture *p) {
+    if (p->bmp) IUnknown_Release((IUnknown *)p->bmp);
+    p->bmp = NULL, p->on = NULL;
+}
+ui_picture *ui_picture_new(ui *u) {
+    ui_picture *p = calloc(1, sizeof *p);
+    if (p) p->u = u, p->next = u->pictures, u->pictures = p;
+    return p;
+}
+void ui_picture_free(ui_picture *p) {
+    if (!p) return;
+    for (ui_picture **at = &p->u->pictures; *at; at = &(*at)->next)
+        if (*at == p) { *at = p->next; break; }
+    drop(p);
+    free(p);
+}
+void ui_picture_set(ui_picture *p, const uint8_t *bgra, int w, int h, bool alpha) {
+    if (w <= 0 || h <= 0) bgra = NULL;
+    if (p->px == bgra && p->w == w && p->h == h && p->alpha == alpha) return;
+    drop(p);
+    p->px = bgra, p->w = w, p->h = h, p->alpha = alpha;
+    p->u->dirty = true;
+}
+void ui_pictures_drop(ui *u, const void *target) {
+    for (ui_picture *p = u->pictures; p; p = p->next)
+        if (!target || p->on == target) drop(p);
+}
+void ui_pictures_free(ui *u) { while (u->pictures) ui_picture_free(u->pictures); }
+
+static uint8_t times(unsigned c, unsigned a) { return (uint8_t)((c * a + 127) / 255); }
+/* Direct2D wants colors already multiplied by alpha. `ready`: they are. */
+static ID2D1Bitmap *upload(ID2D1RenderTarget *rt, const uint8_t *from, size_t pitch, int w, int h, bool alpha, bool ready) {
+    uint8_t *own = NULL;
+    if (alpha && !ready) {
+        if (!(own = malloc((size_t)w * (size_t)h * 4))) return NULL;
+        for (int y = 0; y < h; y++) {
+            const uint8_t *s = from + (size_t)y * pitch;
+            uint8_t *d = own + (size_t)y * (size_t)w * 4;
+            for (int x = 0; x < w; x++, s += 4, d += 4)
+                d[0] = times(s[0], s[3]), d[1] = times(s[1], s[3]), d[2] = times(s[2], s[3]), d[3] = s[3];
+        }
+        from = own, pitch = (size_t)w * 4;
+    }
+    D2D1_BITMAP_PROPERTIES how = {{DXGI_FORMAT_B8G8R8A8_UNORM, alpha ? D2D1_ALPHA_MODE_PREMULTIPLIED : D2D1_ALPHA_MODE_IGNORE}, 96, 96};
+    D2D1_SIZE_U size = {(UINT32)w, (UINT32)h};
+    ID2D1Bitmap *b = NULL;
+    if (FAILED(d2_CreateBitmap(rt, size, from, (UINT32)pitch, &how, &b))) b = NULL;
+    free(own);
+    return b;
+}
+/* A smaller copy: each pixel is the average of what it covers. One row at a time, so huge pictures need little memory. */
+static uint8_t *reduce(const ui_picture *p, int w, int h) {
+    float *row = malloc((size_t)(w + 1) * 4 * sizeof *row), *sum = calloc((size_t)w * 4, sizeof *sum);
+    uint8_t *out = malloc((size_t)w * (size_t)h * 4);
+    double kx = (double)w / p->w, ky = (double)h / p->h;
+    int at = 0;
+    for (int y = 0; row && sum && out && y < p->h; y++) {
+        const uint8_t *s = p->px + (size_t)y * (size_t)p->w * 4;
+        memset(row, 0, (size_t)(w + 1) * 4 * sizeof *row);
+        for (int x = 0; x < p->w; x++, s += 4) {
+            double from = x * kx, to = from + kx;
+            int d = (int)from < w ? (int)from : w - 1;
+            float a = p->alpha ? (float)s[3] / 255 : 1, c[4] = {(float)s[0] * a, (float)s[1] * a, (float)s[2] * a, a * 255};
+            float over = to > d + 1 ? (float)(to - (d + 1)) : 0, in = (float)kx - over;
+            for (int i = 0; i < 4; i++) row[d * 4 + i] += c[i] * in, row[d * 4 + 4 + i] += c[i] * over;
+        }
+        double to = (y + 1) * ky;
+        float over = to > at + 1 ? (float)(to - (at + 1)) : 0, in = (float)ky - over;
+        for (int i = 0; i < w * 4; i++) sum[i] += row[i] * in;
+        if (to < at + 1 - 1e-6 && y < p->h - 1) continue;
+        for (int i = 0; i < w * 4; i++) {
+            out[(size_t)at * (size_t)w * 4 + (size_t)i] = (uint8_t)fminf(255, sum[i] + 0.5f);
+            sum[i] = row[i] * over;
+        }
+        if (++at == h) break;
+    }
+    if (at < h) free(out), out = NULL; /* out of memory */
+    free(row);
+    free(sum);
+    return out;
+}
+
+static const float cosine[4] = {1, 0, -1, 0}, sine[4] = {0, 1, 0, -1};
+/* The part of the picture that is in view: x0, y0, x1, y1 in its own pixels. */
+static void in_view(ui_rect v, const ui_picture *p, const ui_pose *o, float out[4]) {
+    float c = cosine[o->turns & 3], s = sine[o->turns & 3], lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
+    for (int i = 0; i < 4; i++) {
+        float a = (v.x + (i & 1 ? v.w : 0) - o->cx) / o->zoom, b = (v.y + (i & 2 ? v.h : 0) - o->cy) / o->zoom;
+        if (o->flip_h) a = -a;
+        if (o->flip_v) b = -b;
+        float q[2] = {a * c + b * s + (float)p->w / 2, b * c - a * s + (float)p->h / 2};
+        for (int k = 0; k < 2; k++) lo[k] = fminf(lo[k], q[k]), hi[k] = fmaxf(hi[k], q[k]);
+    }
+    out[0] = fmaxf(0, floorf(lo[0])), out[1] = fmaxf(0, floorf(lo[1]));
+    out[2] = fminf((float)p->w, ceilf(hi[0])), out[3] = fminf((float)p->h, ceilf(hi[1]));
+}
+static void area(ui_picture *p, int x, int y, int w, int h) {
+    p->area[0] = (float)x, p->area[1] = (float)y, p->area[2] = (float)w, p->area[3] = (float)h;
+}
+/* Makes sure p->bmp has what is in view. A picture larger than the graphics card takes gets a smaller copy while most of it
+ * is in view, and only the part around the view, in full detail, when zoomed in. */
+static bool ready(ui_picture *p, ui_rect view, const ui_pose *o) {
+    ID2D1RenderTarget *rt = p->u->rt;
+    int max = (int)d2_GetMaximumBitmapSize(rt), room = max < 8192 ? max : 8192;
+    size_t pitch = (size_t)p->w * 4;
+    if (p->on != rt) drop(p);
+    if (p->w <= max && p->h <= max) {
+        if (p->bmp) return true;
+        p->bmp = upload(rt, p->px, pitch, p->w, p->h, p->alpha, false);
+        p->on = rt, p->reduced = false;
+        area(p, 0, 0, p->w, p->h);
+        return p->bmp != NULL;
+    }
+    float v[4];
+    in_view(view, p, o, v);
+    if (v[2] <= v[0] || v[3] <= v[1]) return false;
+    bool part = v[2] - v[0] <= (float)room && v[3] - v[1] <= (float)room;
+    if (p->bmp && p->reduced == !part && v[0] >= p->area[0] && v[1] >= p->area[1] && v[2] <= p->area[0] + p->area[2] &&
+        v[3] <= p->area[1] + p->area[3]) return true;
+    drop(p);
+    p->on = rt, p->reduced = !part;
+    if (part) {
+        int w = p->w < room ? p->w : room, h = p->h < room ? p->h : room;
+        int x = (int)((v[0] + v[2]) / 2) - w / 2, y = (int)((v[1] + v[3]) / 2) - h / 2;
+        x = x < 0 ? 0 : x > p->w - w ? p->w - w : x, y = y < 0 ? 0 : y > p->h - h ? p->h - h : y;
+        p->bmp = upload(rt, p->px + (size_t)y * pitch + (size_t)x * 4, pitch, w, h, p->alpha, false);
+        area(p, x, y, w, h);
+    } else {
+        double k = (double)room / (p->w > p->h ? p->w : p->h);
+        int w = (int)(p->w * k), h = (int)(p->h * k);
+        w = w < 1 ? 1 : w, h = h < 1 ? 1 : h;
+        uint8_t *less = reduce(p, w, h);
+        if (less) p->bmp = upload(rt, less, (size_t)w * 4, w, h, p->alpha, true);
+        free(less);
+        area(p, 0, 0, p->w, p->h);
+    }
+    return p->bmp != NULL;
+}
+
+void ui_draw_picture(ui *u, ui_rect r, ui_picture *p, const ui_pose *pose) {
+    ui_pose o = {0};
+    if (pose) o = *pose;
+    if (!u->rt || !p || !p->px || r.w <= 0 || r.h <= 0) return;
+    float pw = (float)(o.turns & 1 ? p->h : p->w), ph = (float)(o.turns & 1 ? p->w : p->h);
+    if (o.zoom <= 0) o.zoom = fminf(r.w / pw, r.h / ph), o.cx = r.x + r.w / 2, o.cy = r.y + r.h / 2;
+    void *dc = NULL;
+    if (!ready(p, r, &o) || FAILED(IUnknown_QueryInterface((IUnknown *)u->rt, &IID_ui_DeviceContext, &dc))) return;
+    float z = o.zoom * u->scale, c = cosine[o.turns & 3], s = sine[o.turns & 3], sx = o.flip_h ? -z : z, sy = o.flip_v ? -z : z;
+    float w = pw * z, h = ph * z, l = p->area[0] - (float)p->w / 2, t = p->area[1] - (float)p->h / 2;
+    D2D1_RECT_F to = {l, t, l + p->area[2], t + p->area[3]};
+    D2D1_MATRIX_3X2_F m, none;
+    memset(&m, 0, sizeof m);
+    memset(&none, 0, sizeof none);
+    none._11 = none._22 = 1;
+    m._11 = c * sx, m._12 = s * sy, m._21 = -s * sx, m._22 = c * sy;
+    /* its corner on a whole pixel, so a picture at 100% stays exactly as it is */
+    m._31 = floorf(o.cx * u->scale - w / 2 + 0.5f) + w / 2, m._32 = floorf(o.cy * u->scale - h / 2 + 0.5f) + h / 2;
+    ui_clip(u, r);
+    d2_SetTransform(u->rt, &m);
+    d2_DrawBitmap(dc, p->bmp, &to, u->alpha, o.sharp ? D2_NEAREST : z < 1 ? D2_HIGH_QUALITY : D2_LINEAR, NULL, NULL);
+    d2_SetTransform(u->rt, &none);
+    ui_unclip(u);
+    IUnknown_Release((IUnknown *)dc);
+}
+void ui_opacity(ui *u, float a) { u->alpha = fmaxf(0, fminf(a, 1)) * u->faded; }

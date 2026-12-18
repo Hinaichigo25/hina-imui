@@ -10,7 +10,7 @@ New here? The [tutorial](tutorial.md) builds a small app first.
 - **Lists:** [list](#list), [sorting](#sorting), [color squares](#color-squares), [tree](#tree)
 - **Menus:** [menu bar](#menu-bar), [right-click menu](#right-click-menu)
 - **Where things go:** [lines](#lines), [exact places](#exact-places)
-- **More:** [disabled](#disabled), [your own widget](#your-own-widget), [everything else](#everything-else)
+- **More:** [disabled](#disabled), [your own widget](#your-own-widget), [picture](#picture), [canvas](#canvas), [shortcuts](#shortcuts), [dropped files](#dropped-files), [the window](#the-window), [everything else](#everything-else)
 
 ## How to read the code
 
@@ -252,9 +252,12 @@ static void sound_cell(int row, int column, char *text, size_t size, void *data)
 
 static const ui_column columns[] = {{"Name", 0, false}, {"Length", 70, true}};
 im_list(u, IM_BELOW, IM_FILL, 128, columns, 2, 5, sound_cell, a, &a->row);
+if (im_row(u) == UI_ROW_DOUBLE) play(a);
 ```
 
 The `int` is the selected row, counted from 0. Your function writes the text of one cell, and is only asked for rows in view, so a million rows are fine. A column with width 0 takes the room that is left, and `true` puts its text on the right. After changing the contents, set the row to `IM_TOP` to scroll back up and select the first one.
+
+`im_list` returns true when another row was selected. `im_row` tells what was done to a row, also to the one already selected: `UI_ROW_CLICK`, `UI_ROW_DOUBLE`, `UI_ROW_RIGHT`, `UI_ROW_KEY` for the arrows, `UI_ROW_ENTER`, or 0 for nothing.
 
 ### Sorting
 
@@ -367,6 +370,46 @@ im_slider(u, 84, 50, 156, &a->volume, 0, 100, "Volume");
 
 Two numbers instead: from the panel's left edge, and from below its title. `im_stick` says what the next widget does when the panel is resized: `UI_GROW_X`, `UI_GROW_Y`, `UI_STICK_RIGHT` and `UI_STICK_BOTTOM`, joined with `|`.
 
+### Dialog
+
+<img src="widgets/dialog-dark.png" width="276" alt="dialog, dark theme"> <img src="widgets/dialog-tan.png" width="276" alt="dialog, tan theme">
+
+```c
+if (im_icon_button(u, IM_BELOW, "brush", "Rename")) a->renaming = true;
+
+if (im_dialog(u, "rename", "Rename", 216, 0, UI_MODAL, 0xfbde2d, &a->renaming)) {
+    im_textbox(u, IM_BELOW, IM_FILL, a->new_name, sizeof a->new_name, "New name");
+    if (im_opened(u)) im_focus(u, -1);
+    bool ok = im_key(u, UI_KEY_ENTER, 0);
+    ok |= im_icon_button(u, IM_BELOW, "save", "Rename (Enter)");
+    if (ok) snprintf(a->name, sizeof a->name, "%s", a->new_name), a->renaming = false;
+}
+```
+
+A panel that opens when you set its `bool`, in the middle and in front. Esc and its close button set the `bool` back to false. With `UI_MODAL`, the rest of the window waits: it is darker, and no click, key, shortcut or dropped file reaches it. Use 0 instead for something like preferences, which can stay open while you work.
+
+`im_opened` is true once each time it opens. `im_focus` puts the keyboard on the widget before it: -1 selects all of a text box, and a number selects that many bytes, such as a file's name without its ending. After a modal dialog, the keyboard goes back to where it was.
+
+Put your app's shortcuts before the first panel, and the dialog's own ones inside its `if`.
+
+### Placed by your code
+
+<img src="widgets/placed-dark.png" width="276" alt="placed by code, dark theme"> <img src="widgets/placed-tan.png" width="276" alt="placed by code, tan theme">
+
+```c
+ui_rect left = ui_body(u), right = left;
+left.w = 96, right.x += left.w, right.w -= left.w;
+
+im_place(u, left);
+if (im_panel(u, "tools", "", 0, 0, UI_NO_TITLE, 0)) {
+    if (im_icon_button(u, IM_BELOW, "play", "Play")) play(a);
+}
+im_place(u, right);
+if (im_panel(u, "sound", "", 0, 0, UI_NO_TITLE, 0)) {
+```
+
+For toolbars and side bars. `ui_body` is the room inside the window, without the title bar and menus. Call `im_place` before `im_panel`, in every frame. The user cannot move such a panel, and the layout file leaves it out.
+
 ## More
 
 ### Disabled
@@ -399,7 +442,93 @@ static void draw_wave(ui *u, ui_rect r, void *data) {
 im_custom(u, IM_BELOW, IM_FILL, 50, draw_wave, a, &a->position);
 ```
 
-Your function draws inside the rectangle with `ui_fill`, `ui_rule`, `ui_text`, `ui_icon` and the others in [ui.h](../src/ui.h). The `double` is where the user clicked or dragged, from 0 at the left to 1. Pass `NULL` instead if it cannot be clicked. For something that moves, call `im_again` in every frame while it does.
+Your function draws inside the rectangle with `ui_fill`, `ui_rule`, `ui_text`, `ui_icon`, `ui_opacity` and the others in [ui.h](../src/ui.h). The `double` is where the user clicked or dragged, from 0 at the left to 1. Pass `NULL` instead if it cannot be clicked. For something that moves, call `im_again` in every frame while it does.
+
+### Picture
+
+<img src="widgets/photo-dark.png" width="276" alt="photo, dark theme"> <img src="widgets/photo-tan.png" width="276" alt="photo, tan theme">
+
+```c
+static void load_photo(ui *u, app *a, const uint8_t *pixels) {
+    a->photo = ui_picture_new(u); /* once */
+    ui_picture_set(a->photo, pixels, 120, 68, false);
+}
+
+static void draw_photo(ui *u, ui_rect r, void *data) {
+    app *a = data;
+    ui_draw_picture(u, r, a->photo, NULL); /* as large as fits */
+}
+
+im_custom(u, IM_BELOW, IM_FILL, 120, draw_photo, a, NULL);
+```
+
+Pixels from memory, of any size: the library does not read image files. A `ui_pose` instead of `NULL` sets the place, zoom, quarter turns and flips. The pixels are not copied, so keep them while the picture is in use, and call `ui_picture_set` with `NULL` before you change or free them.
+
+### Canvas
+
+<img src="widgets/canvas-dark.png" width="276" alt="canvas, dark theme"> <img src="widgets/canvas-tan.png" width="276" alt="canvas, tan theme">
+
+```c
+static void draw_zoomed(ui *u, ui_rect r, void *data) {
+    app *a = data;
+    ui_pose pose = {.cx = r.x + r.w / 2 + a->pan_x, .cy = r.y + r.h / 2 + a->pan_y, .zoom = a->zoom, .sharp = true};
+    ui_draw_picture(u, r, a->photo, &pose);
+}
+
+im_mouse m;
+if (im_canvas(u, IM_BELOW, IM_FILL, 120, draw_zoomed, a, &m)) {
+    a->pan_x += m.drag_x, a->pan_y += m.drag_y;
+    a->zoom *= powf(1.2f, m.wheel);
+    if (m.double_click) a->pan_x = a->pan_y = 0, a->zoom = 2;
+}
+im_cursor(u, m.held ? UI_MOVE : UI_HAND);
+```
+
+Like your own widget, but it gets the whole mouse: presses, drags, double clicks, the middle button and the wheel. It returns true when one of those happened, and [im.h](../src/im.h) lists what `im_mouse` tells you. `im_cursor` sets the mouse pointer over any widget.
+
+### Shortcuts
+
+```c
+if (im_key(u, 'S', UI_CTRL)) save(a);
+if (im_key(u, UI_KEY_SPACE, 0)) play(a);
+if (im_key(u, UI_KEY_RIGHT, UI_REPEAT)) a->row++;
+```
+
+Anywhere in the frame function, also outside panels. True once when the key is pressed, and with `UI_REPEAT` also while it is held down. Shift, Ctrl and Alt have to match exactly. `UI_ANY` lets Shift and Ctrl be held too, but never Alt, so Alt+F4 still closes the window.
+
+An open menu gets keys first. A text box keeps the keys it needs for typing, and a widget reached with Tab keeps Space, Enter and the arrows. `im_focused` tells whether the keyboard is in a certain panel.
+
+### Waiting
+
+```c
+a->left -= seconds;
+if (a->left <= 0) a->row++, a->left = 5;
+im_again_in(u, a->left);
+```
+
+Runs the frame function again after this many seconds, and sleeps until then: for a slideshow, or a note that goes away. With several calls, the shortest counts. `seconds` is the second parameter of your frame function: the time that passed. For smooth motion, call `im_again` instead.
+
+### Dropped files
+
+```c
+for (const char *path; (path = im_dropped(u));) open_file(a, path);
+```
+
+Files and folders the user drags onto the window. The text is only valid in this frame, so copy what you keep.
+
+### The window
+
+| Function | What it does |
+| --- | --- |
+| `ui_set_title`, `ui_set_taskbar_title` | The name in the title bar, and another one for the taskbar |
+| `ui_set_size`, `ui_get_size` | Its size and smallest size. `ui_get_size` gives the one to remember, also while it is maximized or fullscreen |
+| `ui_body` | The room for panels: without the title bar, menus and border |
+| `ui_is_maximized` | Whether it fills the screen next to the taskbar |
+| `ui_set_fullscreen`, `ui_is_fullscreen` | The whole screen, without title bar and menus |
+| `ui_quit` | Closes it |
+| `ui_window` | Its `HWND`, for what only Windows itself can do |
+
+Its icon is the first one in your exe's resources.
 
 ### Everything else
 
@@ -411,6 +540,9 @@ Your function draws inside the rectangle with `ui_fill`, `ui_rule`, `ui_text`, `
 | `im_again` | Something is moving: run another frame soon |
 | `im_job_start`, `im_job_done`, `im_job_progress`, `im_job_stop`, `im_job_stopping`, `im_job_report` | Slow work on another thread: [step 6](tutorial.md#6-slow-work) of the tutorial |
 | `im_wake` | From a thread of your own: run a frame soon |
+| `im_mouse_at`, `im_follow_mouse` | Where the mouse is in the window; runs the frame function whenever it moves |
+| `im_menu_open` | Whether a menu or drop-down list is open |
+| `im_later` | Runs a function after this frame. Open system dialogs in one, such as the one for choosing a file |
 | `im_last`, `im_panel_where` | For tests: the widget just called, and where a panel is |
 
 [im.h](../src/im.h) has every function with its exact parameters.

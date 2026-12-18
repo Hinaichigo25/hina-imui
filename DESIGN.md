@@ -53,6 +53,7 @@ Transforms, groups with their own colors, gradients and text are ignored, so fla
 | `ui.h` | The base under it: app, theme, files, custom drawing, input |
 | `ui.c` | Windows, widgets, menus, keyboard and mouse. No OS window, so tests drive it directly |
 | `ui_draw.c` | Direct2D and DirectWrite drawing, SVG icons, backgrounds |
+| `ui_pic.c` | Pictures from memory: uploading, very large ones in parts, drawing |
 | `ui_theme.c` | Reading, saving and watching the `.ini` files |
 | `ui_win.c` | The Win32 window, display scaling, Japanese input, PNG shots |
 
@@ -73,7 +74,9 @@ im_label(u, 42, 8, 200, UI_text, "%.0f to %.0f seconds", d->shortest, d->longest
 - A widget needs no name, and keeps its cursor, scrolling and so on. At an exact position it is known by that position;
   placed with `IM_BELOW` or `IM_RIGHT`, by the variable or text it shows, so it can move when others appear above it.
 - A line's height is only known at its end, so when one changes, the frame runs once more to center its widgets.
-- `im_again` keeps frames coming (about 60 a second) while something plays or progresses.
+- `im_again` keeps frames coming (about 60 a second) while something plays or progresses. `im_again_in` asks for one after
+  some time, and the window sleeps until then.
+- A modal dialog is always the last panel in `u->panels`. Input looks at `ui_modal` first, so nothing behind it reacts.
 - Slow work goes in a job: `im_job_start` runs a function on another thread, and `im_job_done` is true once when its
   result is ready. Until then its data belongs to the thread, so no locks are needed. `im_wake` is for an app's own threads.
 - Filling list rows and custom drawing are still functions you pass in, because they run while painting.

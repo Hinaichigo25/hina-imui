@@ -3,6 +3,7 @@
 #include <dwmapi.h>
 #include <imm.h>
 #include <math.h>
+#include <shellapi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,7 +31,9 @@ static bool make_target(ui *u, bool vsync) {
     return SUCCEEDED(d2_CreateHwndRenderTarget(u->d2d, &p, &h, &u->hrt));
 }
 static void drop_target(ui *u) {
-    if (u->hrt) IUnknown_Release((IUnknown *)u->hrt);
+    if (!u->hrt) return;
+    ui_pictures_drop(u, u->hrt);
+    IUnknown_Release((IUnknown *)u->hrt);
     u->hrt = NULL;
 }
 static ULONGLONG drawn; /* when the window was last painted */
@@ -46,12 +49,76 @@ static void paint(ui *u) {
 }
 
 static int mods(void) {
-    return (GetKeyState(VK_SHIFT) < 0 ? UI_SHIFT : 0) | (GetKeyState(VK_CONTROL) < 0 ? UI_CTRL : 0);
+    return (GetKeyState(VK_SHIFT) < 0 ? UI_SHIFT : 0) | (GetKeyState(VK_CONTROL) < 0 ? UI_CTRL : 0) | (GetKeyState(VK_MENU) < 0 ? UI_ALT : 0);
 }
 static void fit(ui *u, HWND h) {
     RECT r;
     GetClientRect(h, &r);
     ui_resize(u, (float)r.right / u->scale, (float)r.bottom / u->scale);
+    if (!u->full_now && !u->maximized && !IsIconic(h)) u->normal_w = u->w, u->normal_h = u->h;
+}
+/* Fullscreen covers the whole screen, also when the window was maximized, and has no edges to pull. */
+static void go_full(ui *u, HWND h, bool on) {
+    const UINT keep = SWP_NOOWNERZORDER | SWP_FRAMECHANGED;
+    float w = u->normal_w, t = u->normal_h;
+    if (on) {
+        MONITORINFO mi = {.cbSize = sizeof mi};
+        RECT *r = &mi.rcMonitor;
+        GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi);
+        u->before.length = sizeof u->before;
+        GetWindowPlacement(h, &u->before);
+        u->style = GetWindowLongPtrW(h, GWL_STYLE);
+        u->full_now = true;
+        SetWindowLongPtrW(h, GWL_STYLE, (u->style & ~(LONG_PTR)(WS_OVERLAPPEDWINDOW | WS_MAXIMIZE)) | (LONG_PTR)WS_POPUP);
+        SetWindowPos(h, HWND_TOP, r->left, r->top, r->right - r->left, r->bottom - r->top, keep);
+    } else {
+        bool zoomed = u->before.showCmd == SW_SHOWMAXIMIZED;
+        u->full_now = false;
+        SetWindowLongPtrW(h, GWL_STYLE, u->style & ~(LONG_PTR)WS_MAXIMIZE); /* the placement maximizes it again */
+        SetWindowPlacement(h, &u->before);
+        SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | keep);
+        if (!zoomed) fit(u, h);
+        if (zoomed) u->normal_w = w, u->normal_h = t;
+    }
+}
+/* What the app asked for during its frame function happens here, after it: these calls send the window messages of their own. */
+static void ime_follow(ui *u);
+static void follow_app(ui *u) {
+    HWND h = u->hwnd;
+    if (!h || u->im.busy || !IsWindow(h)) return;
+    if (u->retitle) {
+        WCHAR t[1024] = {0};
+        MultiByteToWideChar(CP_UTF8, 0, u->taskbar[0] ? u->taskbar : u->title, -1, t, 1023);
+        SetWindowTextW(h, t);
+        u->retitle = false;
+    }
+    if (u->im.drops && !u->accepts) DragAcceptFiles(h, TRUE), u->accepts = true;
+    if (u->full != u->full_now) go_full(u, h, u->full);
+    if (u->resize && !u->full_now && !IsZoomed(h) && !IsIconic(h)) {
+        u->resize = false;
+        SetWindowPos(h, NULL, 0, 0, (int)(u->normal_w * u->scale + 0.5f), (int)(u->normal_h * u->scale + 0.5f), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    ui_later_run(u);
+    ime_follow(u); /* the frame may have moved the focus */
+}
+static void dropped(ui *u, HDROP d) {
+    UINT n = DragQueryFileW(d, 0xffffffff, NULL, 0), got = 0;
+    POINT at = {0, 0};
+    char **all = calloc(n ? n : 1, sizeof *all);
+    for (UINT i = 0; all && i < n; i++) {
+        UINT len = DragQueryFileW(d, i, NULL, 0) + 1;
+        WCHAR *w = calloc(len, sizeof *w);
+        if (w && (all[got] = malloc((size_t)len * 3)) && DragQueryFileW(d, i, w, len) &&
+            WideCharToMultiByte(CP_UTF8, 0, w, -1, all[got], (int)len * 3, NULL, NULL)) got++;
+        else free(all[got]), all[got] = NULL;
+        free(w);
+    }
+    DragQueryPoint(d, &at);
+    DragFinish(d);
+    ui_mouse_move(u, (float)at.x / u->scale, (float)at.y / u->scale);
+    if (got) ui_drop(u, (const char *const *)all, (int)got);
+    for (UINT i = 0; i < got; i++) free(all[i]);
+    free(all);
 }
 
 /* ---- Japanese and other IMEs ---- */
@@ -99,7 +166,7 @@ static void ime_follow(ui *u) { /* the IME is only switched on inside text boxes
 }
 
 static void show_cursor(const ui *u) {
-    static const LPCSTR id[] = {IDC_ARROW, IDC_IBEAM, IDC_SIZEWE, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZENESW};
+    static const LPCSTR id[] = {IDC_ARROW, IDC_IBEAM, IDC_SIZEWE, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZENESW, IDC_SIZEALL, IDC_HAND, IDC_CROSS};
     SetCursor(LoadCursorW(NULL, (LPCWSTR)id[ui_cursor(u)]));
 }
 
@@ -153,7 +220,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
      * but our drawing covers all of it: the frame, title bar and buttons are ours. */
     case WM_NCCALCSIZE:
         if (!wp) break;
-        if (IsZoomed(h)) { /* Windows makes maximized windows a frame too big: use the area without the taskbar */
+        if (!u->full_now && IsZoomed(h)) { /* Windows makes maximized windows a frame too big: use the area without the taskbar */
             MONITORINFO mi = {.cbSize = sizeof mi};
             GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi);
             if (EqualRect(&mi.rcWork, &mi.rcMonitor)) mi.rcWork.bottom--; /* leaves a hidden taskbar reachable */
@@ -173,6 +240,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_MOUSEMOVE: {
         TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, h, 0};
         TrackMouseEvent(&t);
+        ui_set_mods(u, mods());
         ui_mouse_move(u, x, y);
         show_cursor(u);
         return 0;
@@ -188,10 +256,13 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         SetCapture(h);
         ui_mouse_down(u, x, y, clicks, mods());
         ime_follow(u);
+        show_cursor(u);
         return 0;
     }
     case WM_LBUTTONUP:
+        ui_set_mods(u, mods());
         ui_mouse_up(u, x, y);
+        show_cursor(u);
         ReleaseCapture(); /* last: it sends WM_CAPTURECHANGED at once, which cancels a click still in progress */
         switch (ui_command(u)) {
         case UI_MINIMIZE: ShowWindow(h, SW_MINIMIZE); break;
@@ -203,21 +274,33 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         ui_mouse_right(u, x, y);
         ime_follow(u);
         return 0;
+    case WM_MBUTTONDOWN:
+        ui_set_mods(u, mods());
+        ui_mouse_middle(u, x, y);
+        return 0;
     case WM_CAPTURECHANGED:
         if ((HWND)lp != h) u->capture = NULL, u->press = 0, u->pop_drag = -1, ui_drag_end(u);
         return 0;
-    case WM_MOUSEWHEEL:
+    case WM_MOUSEWHEEL: {
+        POINT c = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}; /* of the screen, unlike the other mouse messages */
+        ScreenToClient(h, &c);
+        ui_set_mods(u, mods());
+        ui_mouse_move(u, (float)c.x / u->scale, (float)c.y / u->scale);
         ui_wheel(u, (float)GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA);
         return 0;
-    case WM_SYSKEYDOWN:
-        if (wp != VK_F10) break;
-        ui_key(u, VK_F10, mods());
-        return 0;
-    case WM_KEYDOWN:
+    }
+    case WM_DROPFILES: dropped(u, (HDROP)wp); return 0;
+    case WM_SYSKEYDOWN: case WM_KEYDOWN: {
         if (wp == VK_PROCESSKEY) return 0; /* the IME took it */
-        ui_key(u, (int)wp, mods());
+        MSG typed;
+        u->im.key_taken = false;
+        bool used = ui_key(u, (int)wp, mods() | (lp & (1 << 30) ? UI_REPEAT : 0));
+        if (u->im.key_taken) /* a shortcut does not also type its letter, say into a text box it just opened */
+            while (PeekMessageW(&typed, h, m == WM_KEYDOWN ? WM_CHAR : WM_SYSCHAR, m == WM_KEYDOWN ? WM_DEADCHAR : WM_SYSDEADCHAR, PM_REMOVE)) {}
         ime_follow(u);
+        if (m == WM_SYSKEYDOWN && !used && wp != VK_F10) break;
         return 0;
+    }
     case WM_CHAR: {
         WCHAR c = (WCHAR)wp, s[3] = {c, 0, 0};
         if (IS_HIGH_SURROGATE(c)) return high = c, 0;
@@ -244,15 +327,24 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, m, wp, lp);
 }
 
+/* The first icon in the exe's resources, which Explorer shows for it too. */
+static BOOL CALLBACK first_icon(HMODULE m, LPCWSTR type, LPWSTR name, LONG_PTR out) {
+    (void)type;
+    for (int i = 0; i < 2; i++) {
+        int s = GetSystemMetrics(i ? SM_CXICON : SM_CXSMICON);
+        ((HICON *)out)[i] = (HICON)LoadImageW(m, name, IMAGE_ICON, s, s, LR_SHARED);
+    }
+    return FALSE;
+}
 static bool open_window(ui *u) {
     /* both fail harmlessly when already set */
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     WNDCLASSEXW wc = {.cbSize = sizeof wc, .lpfnWndProc = proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"HinaImui"};
-    wc.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+    HICON own[2] = {NULL, NULL}; /* small, big */
+    EnumResourceNamesW(wc.hInstance, (LPCWSTR)RT_GROUP_ICON, first_icon, (LONG_PTR)own);
+    wc.hIconSm = own[0], wc.hIcon = own[1] ? own[1] : LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
     RegisterClassExW(&wc);
-    WCHAR t[128] = {0};
-    MultiByteToWideChar(CP_UTF8, 0, u->title, -1, t, 127);
-    u->hwnd = CreateWindowExW(0, wc.lpszClassName, t, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 800, 600, NULL, NULL, wc.hInstance, NULL);
+    u->hwnd = CreateWindowExW(0, wc.lpszClassName, L"", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 800, 600, NULL, NULL, wc.hInstance, NULL);
     if (!u->hwnd) return false;
     atomic_store(&u->im.wnd, u->hwnd);
     UINT dpi = GetDpiForWindow(u->hwnd);
@@ -261,8 +353,9 @@ static bool open_window(ui *u) {
     DwmSetWindowAttribute(u->hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE: do not round */, &square, sizeof square);
     DwmSetWindowAttribute(u->hwnd, 34 /* DWMWA_BORDER_COLOR: none, we draw ours */, &none, sizeof none);
     SetWindowLongPtrW(u->hwnd, GWLP_USERDATA, (LONG_PTR)u);
-    SetWindowPos(u->hwnd, NULL, 0, 0, (int)(u->base_w * u->scale), (int)(u->base_h * u->scale),
+    SetWindowPos(u->hwnd, NULL, 0, 0, (int)(u->normal_w * u->scale + 0.5f), (int)(u->normal_h * u->scale + 0.5f),
                  SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    u->full_now = u->resize = u->accepts = false, u->retitle = true;
     fit(u, u->hwnd);
     return true;
 }
@@ -278,12 +371,18 @@ static int moving(const ui *u) {
 int ui_run(ui *u) {
     if (!open_window(u)) return 1;
     ime_follow(u);
+    follow_app(u);
     ShowWindow(u->hwnd, SW_SHOWDEFAULT);
     SetTimer(u->hwnd, 1, 50, NULL);
     MSG m = {0};
     while (m.message != WM_QUIT) {
         int how = moving(u);
-        if (how == STILL) { /* idle: sleep until something happens */
+        if (how == STILL) { /* idle: sleep until something happens, or im_again_in is due */
+            double wait = u->im.due - u->im.time;
+            if (u->im.due > 0 && MsgWaitForMultipleObjectsEx(0, NULL, wait > 0 ? (DWORD)ceil(wait * 1000) : 0, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_TIMEOUT) {
+                tick_now(u);
+                goto after;
+            }
             if (GetMessageW(&m, NULL, 0, 0) <= 0) break;
             TranslateMessage(&m);
             DispatchMessageW(&m);
@@ -299,6 +398,8 @@ int ui_run(ui *u) {
             }
             tick_now(u);
         }
+    after:
+        follow_app(u);
         /* not while animating: the next step paints anyway, and a WM_PAINT would draw everything twice */
         if (u->dirty && u->hwnd && moving(u) == STILL) InvalidateRect(u->hwnd, NULL, FALSE);
     }
@@ -374,7 +475,7 @@ bool ui_shot(ui *u, const char *path, int W, int H, float scale) {
     if (fr) IWICBitmapFrameEncode_Release(fr);
     if (en) IWICBitmapEncoder_Release(en);
     if (st) IWICStream_Release(st);
-    if (rt) IUnknown_Release((IUnknown *)rt);
+    if (rt) ui_pictures_drop(u, rt), IUnknown_Release((IUnknown *)rt);
     if (bm) IWICBitmap_Release(bm);
     if (wf) IWICImagingFactory_Release(wf);
     if (SUCCEEDED(co)) CoUninitialize();

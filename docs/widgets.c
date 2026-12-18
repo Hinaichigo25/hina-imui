@@ -6,17 +6,24 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <math.h>
+
 #include "im.h"
 #include "ui_int.h" /* only for taking the pictures: an app needs just im.h */
 
 typedef struct app {
     int plays, tool, model, stars, tab, tag, row, folder, column, color;
-    bool loop, autosave, waveform, descending;
+    bool loop, autosave, waveform, descending, renaming;
     double volume, shortest, longest, bass, results, hue, done, level, position;
-    char search[64];
+    char search[64], name[64], new_name[64];
+    ui_picture *photo;
+    float pan_x, pan_y, zoom;
+    double left;
 } app;
 
 static void play(app *a) { a->plays++; }
+static void save(app *a) { a->plays = 0; }
+static void open_file(app *a, const char *path) { snprintf(a->search, sizeof a->search, "%s", path); }
 
 /* ---- buttons and choices ---- */
 static void icon_button(ui *u, app *a) {
@@ -115,6 +122,7 @@ static void sound_cell(int row, int column, char *text, size_t size, void *data)
 static void list(ui *u, app *a) {
     static const ui_column columns[] = {{"Name", 0, false}, {"Length", 70, true}};
     im_list(u, IM_BELOW, IM_FILL, 128, columns, 2, 5, sound_cell, a, &a->row);
+    if (im_row(u) == UI_ROW_DOUBLE) play(a);
 }
 static void list_sort(ui *u, app *a) {
     static const ui_column columns[] = {{"Name", 0, false}, {"Length", 70, true}};
@@ -192,8 +200,84 @@ static void draw_wave(ui *u, ui_rect r, void *data) {
 static void custom(ui *u, app *a) {
     im_custom(u, IM_BELOW, IM_FILL, 50, draw_wave, a, &a->position);
 }
+static void load_photo(ui *u, app *a, const uint8_t *pixels) {
+    a->photo = ui_picture_new(u); /* once */
+    ui_picture_set(a->photo, pixels, 120, 68, false);
+}
+static void draw_photo(ui *u, ui_rect r, void *data) {
+    app *a = data;
+    ui_draw_picture(u, r, a->photo, NULL); /* as large as fits */
+}
+static void photo(ui *u, app *a) {
+    im_custom(u, IM_BELOW, IM_FILL, 120, draw_photo, a, NULL);
+}
+static void draw_zoomed(ui *u, ui_rect r, void *data) {
+    app *a = data;
+    ui_pose pose = {.cx = r.x + r.w / 2 + a->pan_x, .cy = r.y + r.h / 2 + a->pan_y, .zoom = a->zoom, .sharp = true};
+    ui_draw_picture(u, r, a->photo, &pose);
+}
+static void canvas(ui *u, app *a) {
+    im_mouse m;
+    if (im_canvas(u, IM_BELOW, IM_FILL, 120, draw_zoomed, a, &m)) {
+        a->pan_x += m.drag_x, a->pan_y += m.drag_y;
+        a->zoom *= powf(1.2f, m.wheel);
+        if (m.double_click) a->pan_x = a->pan_y = 0, a->zoom = 2;
+    }
+    im_cursor(u, m.held ? UI_MOVE : UI_HAND);
+}
+static void dialog(ui *u, app *a) {
+    if (im_icon_button(u, IM_BELOW, "brush", "Rename")) a->renaming = true;
+    im_label(u, IM_RIGHT, IM_FILL, UI_text, "%s", a->name);
+
+    if (im_dialog(u, "rename", "Rename", 216, 0, UI_MODAL, 0xfbde2d, &a->renaming)) {
+        im_textbox(u, IM_BELOW, IM_FILL, a->new_name, sizeof a->new_name, "New name");
+        if (im_opened(u)) im_focus(u, -1);
+        bool ok = im_key(u, UI_KEY_ENTER, 0);
+        ok |= im_icon_button(u, IM_BELOW, "save", "Rename (Enter)");
+        if (ok) snprintf(a->name, sizeof a->name, "%s", a->new_name), a->renaming = false;
+    }
+}
+static void placed(ui *u, app *a) {
+    ui_rect left = ui_body(u), right = left;
+    left.w = 96, right.x += left.w, right.w -= left.w;
+
+    im_place(u, left);
+    if (im_panel(u, "tools", "", 0, 0, UI_NO_TITLE, 0)) {
+        if (im_icon_button(u, IM_BELOW, "play", "Play")) play(a);
+    }
+    im_place(u, right);
+    if (im_panel(u, "sound", "", 0, 0, UI_NO_TITLE, 0)) {
+        im_label(u, IM_BELOW, IM_FILL, UI_text, "%s", a->name);
+        im_progress(u, IM_BELOW, IM_FILL, a->done);
+    }
+}
+static void slideshow(ui *u, app *a, double seconds) {
+    a->left -= seconds;
+    if (a->left <= 0) a->row++, a->left = 5;
+    im_again_in(u, a->left);
+}
+static void shortcuts(ui *u, app *a) {
+    if (im_key(u, 'S', UI_CTRL)) save(a);
+    if (im_key(u, UI_KEY_SPACE, 0)) play(a);
+    if (im_key(u, UI_KEY_RIGHT, UI_REPEAT)) a->row++;
+}
+static void files(ui *u, app *a) {
+    for (const char *path; (path = im_dropped(u));) open_file(a, path);
+}
 
 /* ---- the pictures ---- */
+static uint8_t sunset[120 * 68 * 4];
+static void paint_sunset(void) {
+    for (int y = 0; y < 68; y++)
+        for (int x = 0; x < 120; x++) {
+            uint8_t *p = sunset + (y * 120 + x) * 4;
+            int dx = x - 60, dy = y - 38;
+            bool sun = dx * dx + dy * dy < 400 && (y < 38 || y % 4 > 1), sea = y >= 46;
+            ui_rgb c = sun ? ui_mix(0xfbde2d, 0xff1493, (float)(y - 18) / 40) : ui_mix(0x281339, 0xff5a5a, (float)y / 60);
+            if (sea && !(sun && (x + y) % 3)) c = ui_mix(0x4c83ff, 0x281339, (float)(y - 46) / 22);
+            p[0] = (uint8_t)c, p[1] = (uint8_t)(c >> 8), p[2] = (uint8_t)(c >> 16), p[3] = 255;
+        }
+}
 static float mid_x(const ui_w *w) { return ui_where(w).x + ui_where(w).w / 2; }
 static float mid_y(const ui_w *w) { return ui_where(w).y + ui_where(w).h / 2; }
 static void point(ui *u, ui_w *w) { ui_mouse_move(u, mid_x(w), mid_y(w)), ui_tick(u, 0.5); }
@@ -239,14 +323,20 @@ static const struct example {
     {"exact", "Exact places", exact, 0x4c83ff, NULL, 0},
     {"disabled", "Disabled", disabled, 0x4c83ff, NULL, 0},
     {"custom", "Custom", custom, 0xff1493, NULL, 0},
+    {"dialog", "Dialog", dialog, 0x4c83ff, NULL, 100},
+    {"placed", "Placed", placed, 0x4c83ff, NULL, 0},
+    {"photo", "Picture", photo, 0xff1493, NULL, 0},
+    {"canvas", "Canvas", canvas, 0xff1493, NULL, 0},
 };
 typedef struct shot { const struct example *e; app a; ui_w *last; } shot;
 
 static void frame(ui *u, double seconds, void *data) {
     shot *s = data;
-    (void)seconds;
     if (s->e->draw == menu) { menu(u, &s->a); return; }
+    if (s->e->draw == placed) { placed(u, &s->a); return; }
+    slideshow(u, &s->a, seconds);
     if (!im_panel(u, s->e->name, s->e->title, 252, 0, 0, s->e->accent)) return;
+    shortcuts(u, &s->a), files(u, &s->a);
     s->e->draw(u, &s->a);
     s->last = im_last(u);
 }
@@ -254,22 +344,27 @@ int main(void) {
     static const char *const themes[] = {"dark", "tan"};
     const char *out = getenv("IMUI_DOCS_OUT");
     char file[1024];
+    paint_sunset();
     for (int i = 0; i < (int)(sizeof examples / sizeof *examples) * 2; i++) {
         shot s = {.e = &examples[i / 2], .a = {.loop = true, .autosave = true, .model = 1, .stars = 2, .tag = 2, .column = 1, .descending = true, .folder = 1,
-                  .volume = 70, .shortest = 30, .longest = 180, .bass = 4, .results = 50, .hue = 200, .done = 0.6, .level = 0.7, .position = 0.4}};
+                  .volume = 70, .shortest = 30, .longest = 180, .bass = 4, .results = 50, .hue = 200, .done = 0.6, .level = 0.7, .position = 0.4, .zoom = 4, .pan_x = 30}};
+        s.a.renaming = s.e->draw == dialog, s.a.left = 5;
+        strcpy(s.a.name, "Rain.wav");
+        strcpy(s.a.new_name, s.a.name);
         if (s.e->draw != disabled) s.a.plays = 3;
         ui *u = ui_create(IMUI_FILES "/fonts", IMUI_FILES "/icons");
         if (!u) return fprintf(stderr, "Could not load the fonts\n"), 1;
+        load_photo(u, &s.a, sunset);
         snprintf(file, sizeof file, "%s/themes/%s.ini", IMUI_FILES, themes[i % 2]);
         ui_use_theme_file(u, file);
         ui_theme *t = ui_get_theme(u);
         t->gap = 12, t->background = UI_BG_PLAIN;
-        if (s.e->draw == menu) ui_set_title(u, "My app"), t->background = UI_BG_STARS;
+        if (s.e->draw == menu || s.e->draw == placed) ui_set_title(u, "My app"), t->background = UI_BG_STARS;
         u->base_w = 276, u->base_h = 400;
         ui_resize(u, 276, 400);
         im_start(u, frame, &s);
         ui_rect p = im_panel_where(u, s.e->name);
-        float h = s.e->draw == menu ? 130 : p.y + p.h + 12 + s.e->more;
+        float h = s.e->draw == menu || s.e->draw == placed ? 130 : p.y + p.h + 12 + s.e->more;
         u->base_h = h;
         ui_resize(u, 276, h);
         ui_tick(u, 0), ui_frame_now(u);

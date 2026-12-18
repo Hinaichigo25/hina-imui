@@ -171,8 +171,8 @@ static int widen(const char *s, WCHAR *b, int cap) {
     return (int)wcslen(b);
 }
 void ui_text(ui *u, ui_rect r, const char *s, ui_rgb c, int align) {
-    WCHAR b[512] = {0};
-    int n = widen(s, b, 512);
+    WCHAR b[1024] = {0};
+    int n = widen(s, b, 1024);
     if (!n || r.w <= 0) return;
     float x = ui_px(u, r.x), w = ui_px(u, r.x + r.w) - x;
     IDWriteTextLayout *l = ui_layout(u, b, n, w);
@@ -184,8 +184,8 @@ void ui_text(ui *u, ui_rect r, const char *s, ui_rgb c, int align) {
     RELEASE(l);
 }
 float ui_text_width(ui *u, const char *s) {
-    WCHAR b[512] = {0};
-    int n = widen(s, b, 512);
+    WCHAR b[1024] = {0};
+    int n = widen(s, b, 1024);
     IDWriteTextLayout *l = ui_layout(u, b, n, 1e5f);
     if (!l) return 0;
     DWRITE_TEXT_METRICS m = {0};
@@ -839,7 +839,7 @@ static void draw_widget(ui *u, ui_w *w) {
     ui_rect r = ui_w_rect(w);
     bool hot = u->hot == w && w->enabled && (!u->capture || u->capture == w), held = u->capture == w && hot;
     ui_rgb tc = C(u, w->enabled ? UI_text : UI_text_dim);
-    if (!w->enabled) u->alpha = 0.45f;
+    u->alpha = u->faded = w->enabled ? 1 : 0.45f;
     u->behind = C(u, UI_window);
     switch (w->type) {
     case W_LABEL: ui_text(u, r, w->text, C(u, w->color), UI_LEFT); break;
@@ -914,7 +914,7 @@ static void draw_widget(ui *u, ui_w *w) {
         break;
     case W_LIST: draw_list(u, w, r); break;
     }
-    u->alpha = 1;
+    u->alpha = u->faded = 1;
     if (u->focus == w && u->focus_ring && w->type != W_TEXT) ui_frame(u, inset(r, -2), C(u, UI_text_key));
 }
 
@@ -943,7 +943,8 @@ static void draw_title(ui *u, ui_panel *p, ui_rect r, bool act) {
     ui_fill(u, sq, p->accent);
     ui_frame(u, sq, C(u, act ? UI_active_text : UI_field));
     ui_text(u, (ui_rect){sq.x + s + 6, r.y, r.w - s - 18 - (b ? 2 * h : 0), h}, p->title, tc, UI_LEFT);
-    if (b) title_box(u, ui_title_button(p, 0), p->collapsed ? G_SQUARE : G_LINE, tc), title_box(u, ui_title_button(p, 1), G_CROSS, tc);
+    if (b && !(p->flags & UI_MODAL)) title_box(u, ui_title_button(p, 0), p->collapsed ? G_SQUARE : G_LINE, tc);
+    if (b) title_box(u, ui_title_button(p, 1), G_CROSS, tc);
 }
 static void draw_panel(ui *u, ui_panel *p) {
     ui_rect r = ui_panel_rect(p);
@@ -977,11 +978,11 @@ static void draw_bar(ui *u) {
         for (int i = 0; i < 7; i++) ui_fill(u, (ui_rect){x, f + floorf((bh - f - 14) / 2) + 2 * (float)i, 14, 2}, C(u, UI_red + i));
     for (int i = 0; i < u->nmenus; i++) {
         ui_menu *m = u->menus[i];
-        bool on = u->open == m || (!u->capture && !u->drag && ui_in(m->bar, u->mx, u->my));
+        bool off = ui_modal(u), on = u->open == m || (!off && !u->capture && !u->drag && ui_in(m->bar, u->mx, u->my));
         ui_rect b = m->bar;
         b.h -= 1, x = b.x + b.w;
         if (on) ui_fill(u, b, C(u, UI_select));
-        ui_text(u, b, m->title, C(u, on ? UI_select_text : UI_text), UI_CENTER);
+        ui_text(u, b, m->title, C(u, on ? UI_select_text : off ? UI_text_dim : UI_text), UI_CENTER);
     }
     if (!u->title[0]) return;
     float half = fminf(u->w / 2 - x, ui_window_button(u, UI_MINIMIZE).x - u->w / 2) - 8;
@@ -1049,7 +1050,7 @@ void ui_paint(ui *u, ID2D1RenderTarget *rt) {
     D2D1_COLOR_F white = {1, 1, 1, 1}, bg;
     if (FAILED(d2_CreateSolidColorBrush(rt, &white, NULL, &u->br))) return;
     u->rt = rt;
-    u->alpha = 1;
+    u->alpha = u->faded = 1;
     text_format(u);
     /* VT323's dots are 1/25 of its size: at any other size hard edges would bend its letters */
     bool sharp = u->th.text_mode == UI_TEXT_SHARP || (u->th.text_mode == UI_TEXT_AUTO && fmodf(u->fmt_px, 25) == 0);
@@ -1058,8 +1059,14 @@ void ui_paint(ui *u, ID2D1RenderTarget *rt) {
     bg = (D2D1_COLOR_F){(float)(c >> 16) / 255, (float)(c >> 8 & 255) / 255, (float)(c & 255) / 255, 1};
     d2_Clear(rt, &bg);
     ui_background_draw(u);
-    for (int i = 0; i < u->npanels; i++)
+    for (int i = 0; i < u->npanels; i++) {
+        if (u->panels[i] == ui_modal(u)) { /* what does not react now steps back */
+            ui_opacity(u, 0.5f);
+            ui_fill(u, (ui_rect){0, 0, u->w, u->h}, c);
+            ui_opacity(u, 1);
+        }
         if (u->panels[i]->visible) draw_panel(u, u->panels[i]);
+    }
     for (int i = 0; u->drag && i < u->nguides; i++) ui_fill(u, u->guide[i].r, C(u, UI_guide));
     draw_bar(u);
     draw_border(u);

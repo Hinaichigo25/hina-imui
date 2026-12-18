@@ -9,12 +9,12 @@ set(HINA_IMUI_ROOT "${CMAKE_CURRENT_LIST_DIR}" CACHE INTERNAL "Where hina-imui's
 
 add_library(hina_imui STATIC
     src/im.h src/ui.h src/ui_int.h src/direct_c.h
-    src/im.c src/ui.c src/ui_draw.c src/ui_theme.c src/ui_win.c
+    src/im.c src/ui.c src/ui_draw.c src/ui_pic.c src/ui_theme.c src/ui_win.c
 )
 add_library(hina::imui ALIAS hina_imui)
 target_compile_features(hina_imui PRIVATE c_std_17)
 target_include_directories(hina_imui PUBLIC "${CMAKE_CURRENT_LIST_DIR}/src")
-target_link_libraries(hina_imui PUBLIC d2d1 dwrite ole32 uuid windowscodecs imm32 dwmapi)
+target_link_libraries(hina_imui PUBLIC d2d1 dwrite ole32 uuid windowscodecs imm32 dwmapi shell32)
 if(MSVC)
     # C17's atomics are still behind a switch there. Sources are UTF-8.
     set(_hina_imui_flags /W3 /utf-8 /experimental:c11atomics /D_CRT_SECURE_NO_WARNINGS)

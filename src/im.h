@@ -14,9 +14,10 @@
  * returns true in that one call.
  *
  * When frame() runs: at once when the user changes something, then once more so code above the change shows it too; once
- * before each repaint; and about 60 times a second while im_again is called. It does not run while nothing happens.
+ * before each repaint; about 60 times a second while im_again is called; and when the time given to im_again_in is over. It
+ * does not run while nothing happens.
  * So do slow work only when something returned true, never in every frame.
- * `seconds` is the time since the last animated frame, and 0 in all other calls.
+ * `seconds` is the time that passed while something moved or waited. Added up, it is exact; in most calls it is 0.
  *
  * A widget needs no name. One at an exact position is recognized by its panel, kind and position, so keep that fixed: one
  * that moves every frame would be a new widget each time (draw moving things in im_custom). One placed with IM_BELOW or
@@ -35,6 +36,7 @@ extern "C" {
 typedef void (*im_fn)(ui *u, double seconds, void *app);
 void im_start(ui *u, im_fn fn, void *app); /* also runs it once, so the panels exist for ui_use_layout_file */
 void im_again(ui *u);                      /* something is moving: run another frame soon */
+void im_again_in(ui *u, double seconds);   /* or only after this long, for a slideshow or a note that goes away. The shortest counts */
 
 /* ---- where things go ----
  * Every widget takes x and y inside its panel. Instead of two numbers you can write one of these:
@@ -54,6 +56,13 @@ void im_again(ui *u);                      /* something is moving: run another f
 bool im_panel(ui *u, const char *id, const char *title, float w, float h, int flags, ui_rgb accent);
 bool im_is_open(ui *u, const char *id);
 void im_open(ui *u, const char *id, bool open);
+/* Before im_panel: puts it exactly there. Call it in every frame; the user cannot move that panel, and it is not in the layout file. */
+void im_place(ui *u, ui_rect where);
+/* A panel that is there while *open is true. It opens in the middle, in front. Esc and its close button set *open to false.
+ * UI_MODAL in flags: until then nothing else in the window reacts, not even im_key outside of its widgets. So call your
+ * shortcuts before any panel, and the dialog's own ones inside its if. */
+bool im_dialog(ui *u, const char *id, const char *title, float w, float h, int flags, ui_rgb accent, bool *open);
+bool im_opened(ui *u); /* this dialog just opened: the moment for im_focus */
 
 /* ---- before a widget, for that one only ---- */
 void im_stick(ui *u, int flags); /* UI_GROW_X and so on */
@@ -86,6 +95,18 @@ bool im_textbox(ui *u, float x, float y, float w, char *buf, size_t cap, const c
 /* draw runs while painting. at: NULL, or where along it (0..1) the user clicked or dragged. */
 bool im_custom(ui *u, float x, float y, float w, float h, ui_draw_fn draw, void *ud, double *at);
 
+/* A drawing that gets the whole mouse: a picture to zoom, a map, a place to paint. True when something happened. */
+typedef struct im_mouse {
+    float x, y;            /* from the widget's top left corner */
+    bool over, held;       /* it is above the widget; the left button went down on it and still is */
+    /* what just happened, only in the call that returns true */
+    bool pressed, released, double_click, middle;
+    float drag_x, drag_y;  /* moved this far while held */
+    float wheel;           /* notches, up is positive. Touchpads send small parts of one */
+    int mods;              /* UI_SHIFT, UI_CTRL and UI_ALT */
+} im_mouse;
+bool im_canvas(ui *u, float x, float y, float w, float h, ui_draw_fn draw, void *ud, im_mouse *mouse);
+
 /* cell is asked only for rows in view. Set *row to IM_TOP after changing the contents: back to the top, first row selected. */
 #define IM_TOP (-1)
 bool im_list(ui *u, float x, float y, float w, float h, const ui_column *cols, int ncols, /* cols: kept */
@@ -96,6 +117,22 @@ bool im_tree(ui *u, float x, float y, float w, float h, const ui_node *nodes, in
 bool im_sort(ui *u, int *column, bool *descending); /* list titles become clickable; -1 for unsorted. True: sort now */
 void im_swatches(ui *u, ui_swatch_fn fn);           /* color squares in a list */
 void im_popup(ui *u);                               /* the im_item calls that follow are its right-click menu */
+int im_row(ui *u);                                  /* what was just done to a row of a list: UI_ROW_CLICK, also on the one already selected... */
+void im_focus(ui *u, int bytes);                    /* the keyboard goes to it, once. Selects this much of a text box, -1 for all */
+void im_cursor(ui *u, int cursor);                  /* the mouse pointer over it: UI_MOVE, UI_HAND, UI_CROSS... */
+
+/* ---- keyboard shortcuts, files and the mouse, anywhere in the frame function ----
+ * True once, when the user presses the key: im_key(u, 'S', UI_CTRL), im_key(u, UI_KEY_RIGHT, UI_REPEAT).
+ * The first im_key that asks for a key gets it, before any widget. But an open menu comes first, and so does a text box for
+ * the keys it uses (letters, arrows, Ctrl+C...), and a widget reached with Tab for Space, Enter, the arrows and so on. */
+bool im_key(ui *u, int key, int mods);
+bool im_focused(ui *u, const char *panel); /* the keyboard is in this panel */
+bool im_menu_open(ui *u);                  /* a menu or drop-down list is open */
+const char *im_dropped(ui *u);             /* path of a file or folder dropped on the window, NULL for none: ask until NULL */
+bool im_mouse_at(ui *u, float *x, float *y); /* in the window. False while it is outside */
+void im_follow_mouse(ui *u);               /* run the frame function whenever the mouse moves. Call it as long as you need that */
+/* Runs fn once, after this frame: for a system dialog, which would hold up the frame, and the mouse button, until it closes. */
+void im_later(ui *u, void (*fn)(void *data), void *data);
 
 /* ---- slow work on another thread ----
  *     static void search(im_job *job, void *data) {                  runs on its own thread: no im_ or ui_ calls but

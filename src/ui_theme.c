@@ -229,7 +229,7 @@ static bool layout_get(const void *ctx, const char *k, char *out, size_t cap) {
     const ui *u = ctx;
     for (int i = 0; i < u->npanels; i++) {
         const ui_panel *p = u->panels[i];
-        if (strcmp(p->id, k)) continue;
+        if (strcmp(p->id, k) || p->fixed || p->flags & UI_DIALOG) continue;
         int n = snprintf(out, cap, "%g %g %g %g", (double)p->base.x, (double)p->base.y, (double)p->base.w, (double)p->base.h);
         for (int s = 0; s < 4; s++)
             if (p->stick & sticks[s].flag) n += snprintf(out + n, cap - (size_t)n, " %s", sticks[s].name);
@@ -263,7 +263,7 @@ void ui_layout_load(ui *u, ui_panel *only) {
             else if (sscanf(v, "%f %f %f %f", &a, &b, &c, &d) == 4 && c >= 20 && d >= 10)
                 for (int i = 0; i < u->npanels; i++) {
                     ui_panel *q = u->panels[i];
-                    if (strcmp(q->id, k) || (only && q != only)) continue;
+                    if (strcmp(q->id, k) || q->fixed || q->flags & UI_DIALOG || (only && q != only)) continue;
                     q->base = (ui_rect){a, b, c, d}, q->loose = false;
                     q->stick = 0;
                     for (int t = 0; t < 4; t++)

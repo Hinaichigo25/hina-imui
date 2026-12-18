@@ -14,6 +14,7 @@
 typedef struct ui_panel ui_panel;
 typedef struct ui_menu ui_menu;
 
+#define UI_DIALOG 256 /* panel flag: made by im_dialog */
 enum { W_LABEL, W_ICON, W_CHECK, W_CHOICE, W_DROP, W_NUMBER, W_SLIDER, W_PROGRESS, W_TEXT, W_TAGS,
        W_CUSTOM, W_LIST, W_TOGGLE, W_RANGE, W_KNOB, W_RATING, W_METER, W_TABS };
 enum { MI_ITEM, MI_SLIDER, MI_LINE };
@@ -23,7 +24,7 @@ enum { MI_ITEM, MI_SLIDER, MI_LINE };
 
 typedef struct menu_item {
     int kind;
-    char text[64], icon[24];
+    char text[128], icon[24];
     bool box, on;              /* has a tick box, and it is ticked */
     float *num, lo, hi;
 } menu_item;
@@ -36,7 +37,7 @@ struct ui_w {
     ui_panel *p;
     int type, stick;
     ui_rect r;
-    char text[128], icon[32];
+    char text[1024], icon[32];
     ui_color color;
     bool enabled;
     const ui_rgb *colors;      /* slider track */
@@ -44,7 +45,8 @@ struct ui_w {
     double val, val2, lo, hi, step; /* val2: high end of a range, peak of a meter */
     const char *const *items, *const *tips;
     int nitems;
-    bool clickable;            /* custom drawings: whether they take the mouse */
+    bool clickable, canvas;    /* custom drawings: whether they take the mouse, and all of it */
+    int cursor;
     ui_draw_fn draw;
     ui_cell_fn cell;
     ui_swatch_fn swatch;
@@ -74,7 +76,7 @@ struct ui_w {
 
 struct ui_panel {
     ui *u;
-    char id[32], title[64];
+    char id[32], title[256];
     ui_rect base;        /* at the layout's base window size */
     float dw, dh;        /* size its widgets were placed for */
     int flags, stick, visible, collapsed;
@@ -83,6 +85,11 @@ struct ui_panel {
     unsigned seen, ran;        /* frame it was last called in, and last had its widgets called in */
     bool gone;                 /* closed because it was not called, not by the user */
     bool loose;                /* neither the layout file nor the user put it anywhere */
+    bool fixed;                /* im_place says where it is */
+    bool asked;                /* a dialog that was open in the last frame, */
+    bool center, moved;        /* goes to the middle after this one, was moved by the user */
+    ui_w *back;                /* a modal one: where the keyboard was before */
+    bool back_tab;
     float lines[LINES_MAX];    /* height of each line of placed widgets, as of the last pass */
 };
 
@@ -94,12 +101,18 @@ typedef struct watched { char path[PATH_CAP]; FILETIME t; } watched;
 bool ui_wide(const char *utf8, WCHAR *out, int cap); /* false when it does not fit */
 bool ui_file_time(const char *path, FILETIME *t);
 
-enum { EV_NONE, EV_CHANGE, EV_SORT, EV_ITEM };
+enum { EV_NONE, EV_CHANGE, EV_SORT, EV_ITEM, EV_MOUSE, EV_KEY, EV_DROP, EV_ROW };
+enum { MOUSE_DOWN, MOUSE_UP, MOUSE_DRAG, MOUSE_DOUBLE, MOUSE_MIDDLE, MOUSE_WHEEL }; /* EV_MOUSE */
+#define LATER_MAX 8
 typedef struct im_job im_job;
 struct im {                    /* im.c */
     void (*fn)(ui *u, double seconds, void *app);
     void *app;
-    double time;               /* animation time no frame has had yet */
+    double time;               /* time no frame has had yet, while something moves or waits */
+    double due;                /* how much of it im_again_in asked for, 0 for nothing */
+    int did;                   /* to a list's row: UI_ROW_ */
+    bool at, opened;           /* im_place was called for the next panel; the open panel is a dialog that just opened */
+    ui_rect where;
     unsigned serial;
     bool busy;                 /* inside fn */
     int kind;                  /* what the user just did, */
@@ -116,6 +129,15 @@ struct im {                    /* im.c */
         int line;
         float top, h, right, bottom, widest;
     } flow;
+    int mouse;                 /* EV_MOUSE: what happened, and how far */
+    float mouse_x, mouse_y;
+    int key, key_mods;         /* EV_KEY */
+    bool key_taken;            /* by an im_key */
+    bool keys, drops, follow;  /* the last pass called im_key, im_dropped, im_follow_mouse */
+    const char *const *paths;  /* EV_DROP: those not asked for yet */
+    int npaths;
+    struct { void (*fn)(void *data); void *data; } later[LATER_MAX];
+    int nlater;
     bool more;                 /* this pass took a job's result: run another so everything shows it */
     im_job *jobs;
     double wake_t;             /* how long a wake has waited for a repaint */
@@ -138,15 +160,22 @@ struct ui {
     ui_menu *menus[12];
     int nmenus;
     bool locked, dirty;
-    char title[64];
+    char title[1024], taskbar[1024];
     bool maximized, focused;
+    float normal_w, normal_h;  /* size while neither maximized nor fullscreen */
+    bool full;                 /* fullscreen is wanted; the window follows after the frame: */
+    bool full_now, retitle, resize, accepts;
+    WINDOWPLACEMENT before;    /* fullscreen: to go back to */
+    LONG_PTR style;
     int press, command;        /* window button held down, window button clicked */
     uintptr_t spot; /* what is lit under the mouse, see hover_spot */
 
     /* input */
     float mx, my;
     ui_w *hot, *focus, *capture;
-    bool focus_ring;           /* focus came from the keyboard */
+    bool focus_ring;           /* shown around the focus, once a key was used on it */
+    bool by_tab;               /* focus came from the Tab key */
+    int mods;
     int part;                  /* which piece of the captured widget is held */
     float grab;
     ui_panel *drag;
@@ -165,7 +194,7 @@ struct ui {
     int pop_hot, pop_drag;
     bool animate;              /* im_again was called in the last frame */
     double hover_t, blink_t, watch_t, repeat_t;
-    char tip[128];
+    char tip[256];
     bool tip_on, caret_on;
 
     watched wtheme, wlayout, wicons;
@@ -180,7 +209,8 @@ struct ui {
     float fmt_px;
     ID2D1RenderTarget *rt;     /* borrowed while drawing */
     ID2D1SolidColorBrush *br;
-    float alpha;
+    float alpha, faded;        /* faded: what full opacity is for this widget */
+    ui_picture *pictures;
     icon *icons[64];
     int nicons;
 
@@ -200,17 +230,27 @@ IDWriteTextLayout *ui_layout(ui *u, const WCHAR *s, int n, float w); /* device p
 float ui_px(const ui *u, float v);
 void ui_brush(ui *u, ui_rgb c);
 ui_rgb ui_outline_of(const ui *u, ui_rgb c, ui_rgb against); /* a lighter or darker shade of c, whichever stands out more */
+/* ui_pic.c */
+void ui_pictures_drop(ui *u, const void *target); /* forgets what they have on this render target */
+void ui_pictures_free(ui *u);
 /* im.c */
+bool ui_shortcut(ui *u, int vk, int mods);   /* offers a key to the app's im_key calls. True: taken */
+void ui_mouse_event(ui_w *w, int what, float x, float y);
+void ui_later_run(ui *u);
 void ui_jobs_end(ui *u);                     /* stops and waits for every job */
 void ui_jobs_free(ui *u);
 void ui_frame_now(ui *u);                    /* runs the app's frame function, if it has one */
 void ui_event(ui *u, int kind, const void *what); /* the user changed this widget or picked this menu item */
 /* ui.c */
+bool ui_copy(char *to, size_t cap, const char *s); /* as much as fits, cut between characters. True if that changed `to` */
 ui_w *ui_add(ui_panel *p, ui_w *after, int type, ui_rect r); /* after NULL: first */
 ui_panel *ui_panel_add(ui *u, const char *id, const char *title, float w, float h, int flags, ui_rgb accent);
 float ui_title_h(const ui_panel *p);
 void ui_place_loose(ui *u);
 void ui_panel_show(ui_panel *p, bool show);
+ui_panel *ui_modal(const ui *u);             /* the open dialog that keeps input from everything else, or NULL */
+void ui_release(ui *u);                      /* ends whatever the mouse and menus are in the middle of */
+void ui_focus(ui_w *w, int bytes);
 ui_menu *ui_menu_add(ui *u, const char *title);
 ui_menu *ui_menu_popup(ui *u);               /* not in the menu bar */
 void ui_set_value(ui_w *w, double v);

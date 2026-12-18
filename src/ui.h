@@ -83,6 +83,20 @@ void ui_set_locked(ui *u, bool locked);
 void ui_changed(ui *u); /* something visible changed: redraw */
 void ui_set_title(ui *u, const char *title); /* also gives the app its own title bar, border and window buttons */
 int ui_run(ui *u);
+
+/* ---- the window: any time, also inside the frame function ----
+ * Its icon is the exe's own: the first one in its resources. */
+void ui_set_taskbar_title(ui *u, const char *title); /* if it should differ from the one in the window; NULL: the same */
+void ui_set_size(ui *u, float w, float h, float min_w, float min_h); /* at the start: after ui_use_layout_file */
+void ui_get_size(const ui *u, float *w, float *h);   /* its size while neither maximized nor fullscreen: the one to remember */
+ui_rect ui_body(const ui *u);                         /* the room for panels: without title bar, menus and border */
+bool ui_is_maximized(const ui *u);                   /* in fullscreen: whether it was before */
+void ui_set_fullscreen(ui *u, bool on);              /* without title bar and menus. Off: exactly as it was */
+bool ui_is_fullscreen(const ui *u);
+void ui_quit(ui *u);                                 /* closes the window, so ui_run returns */
+void *ui_window(const ui *u);                        /* its HWND, for what only Windows can do. NULL while there is none */
+
+/* ---- for tests and pictures of the app ---- */
 /* Draws one frame into a PNG without a window. */
 bool ui_shot(ui *u, const char *path, int device_w, int device_h, float scale);
 /* Opens the window, scrolls the longest list for n frames without vsync; milliseconds per frame. */
@@ -90,7 +104,9 @@ bool ui_bench(ui *u, int n, double *avg, double *worst);
 
 /* ---- used by im.h ---- */
 enum { UI_STICK_RIGHT = 1, UI_STICK_BOTTOM = 2, UI_GROW_X = 4, UI_GROW_Y = 8 };
-enum { UI_TITLE_BUTTONS = 1, UI_NO_TITLE = 2 };
+enum { UI_TITLE_BUTTONS = 1, UI_NO_TITLE = 2,
+       UI_MODAL = 4 }; /* only in im_dialog: nothing else in the window reacts until it is closed */
+enum { UI_ROW_NONE, UI_ROW_CLICK, UI_ROW_DOUBLE, UI_ROW_RIGHT, UI_ROW_KEY, UI_ROW_ENTER }; /* what im_row returns */
 typedef void (*ui_draw_fn)(ui *u, ui_rect r, void *ud);
 typedef void (*ui_cell_fn)(int row, int col, char *buf, size_t cap, void *ud);
 typedef bool (*ui_swatch_fn)(int row, ui_rgb *out, void *ud);
@@ -109,15 +125,39 @@ void ui_text(ui *u, ui_rect r, const char *s, ui_rgb c, int align);
 float ui_text_width(ui *u, const char *s);
 void ui_circle(ui *u, float cx, float cy, float radius, ui_rgb fill, ui_rgb line);
 void ui_icon(ui *u, const char *name, ui_rect r);
+void ui_opacity(ui *u, float a); /* 0..1, for what this widget draws from here on */
+
+/* ---- pictures, also for custom widgets ---- */
+typedef struct ui_picture ui_picture;
+ui_picture *ui_picture_new(ui *u);      /* ui_destroy frees those that are left */
+void ui_picture_free(ui_picture *p);
+/* Rows of blue, green, red, alpha bytes from the top left, colors not multiplied by alpha. Any size. The pixels stay yours
+ * and are read while drawing: keep them until you set others or NULL. Before you change or free them, set NULL. */
+void ui_picture_set(ui_picture *p, const uint8_t *bgra, int w, int h, bool alpha);
+typedef struct ui_pose {
+    float cx, cy, zoom;                 /* where its center is, and the size of one of its pixels. zoom 0: fits in r */
+    int turns;                          /* quarter turns, clockwise */
+    bool flip_h, flip_v;                /* as seen on screen, after turning */
+    bool sharp;                         /* hard pixel edges instead of smooth scaling */
+} ui_pose;
+void ui_draw_picture(ui *u, ui_rect r, ui_picture *p, const ui_pose *pose); /* only inside r. pose NULL: fits in r */
 
 /* ---- input, what the OS window feeds in; tests call these directly ---- */
-enum { UI_SHIFT = 1, UI_CTRL = 2 };
+enum { UI_SHIFT = 1, UI_CTRL = 2, UI_ALT = 4,
+       UI_REPEAT = 8, /* the key is being held down. In im_key: that counts too */
+       UI_ANY = 16 }; /* only in im_key: Shift and Ctrl may be held as well. Alt never: Alt+F4 is not F4 */
+/* Keys have the numbers of Windows' VK_ names, and letters and digits are just 'A' and '1'. */
+enum { UI_KEY_BACKSPACE = 8, UI_KEY_TAB = 9, UI_KEY_ENTER = 13, UI_KEY_ESCAPE = 27, UI_KEY_SPACE = 32, UI_KEY_PAGE_UP, UI_KEY_PAGE_DOWN,
+       UI_KEY_END, UI_KEY_HOME, UI_KEY_LEFT, UI_KEY_UP, UI_KEY_RIGHT, UI_KEY_DOWN, UI_KEY_DELETE = 46, UI_KEY_F1 = 112 /* + 1: F2 */ };
 void ui_resize(ui *u, float w, float h);
 void ui_mouse_move(ui *u, float x, float y);
 void ui_mouse_down(ui *u, float x, float y, int clicks, int mods);
 void ui_mouse_up(ui *u, float x, float y);
 void ui_mouse_right(ui *u, float x, float y);
-void ui_wheel(ui *u, float notches);
+void ui_mouse_middle(ui *u, float x, float y);
+void ui_wheel(ui *u, float notches);                 /* where the mouse was last moved to */
+void ui_set_mods(ui *u, int mods);                   /* Shift, Ctrl and Alt, for mouse moves and the wheel */
+void ui_drop(ui *u, const char *const *paths, int n);
 bool ui_key(ui *u, int vk, int mods);
 void ui_type(ui *u, const wchar_t *s);               /* committed text */
 void ui_compose(ui *u, const wchar_t *s, int caret); /* unfinished IME text, "" to end */
@@ -133,7 +173,7 @@ enum { UI_EDGE_L = 1, UI_EDGE_R = 2, UI_EDGE_T = 4, UI_EDGE_B = 8, UI_CAPTION = 
 int ui_command(ui *u);                          /* the window button clicked since the last call */
 ui_rect ui_window_button(const ui *u, int cmd);
 int ui_frame_hit(ui *u, float x, float y);      /* edges to resize the app by, or UI_CAPTION to move it */
-enum { UI_ARROW, UI_IBEAM, UI_SIZE_WE, UI_SIZE_NS, UI_SIZE_NWSE, UI_SIZE_NESW };
+enum { UI_ARROW, UI_IBEAM, UI_SIZE_WE, UI_SIZE_NS, UI_SIZE_NWSE, UI_SIZE_NESW, UI_MOVE, UI_HAND, UI_CROSS };
 int ui_cursor(const ui *u);
 
 #ifdef __cplusplus
