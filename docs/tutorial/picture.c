@@ -1,6 +1,6 @@
 /*
- * Takes the pictures in tutorial.md. Each step is compiled with ui_run replaced by this function, so the program shown on
- * that page runs here as it is, with a few clicks and no window.
+ * Takes the pictures in tutorial.md and slow_work.md. Each program is compiled with im_run replaced by this function, so the
+ * one shown on the page runs here as it is, with a few clicks and no window.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,8 +8,6 @@
 
 #include "im.h"
 #include "ui_int.h" /* only for finding what to click */
-
-int tutorial_picture(ui *u);
 
 static void click(ui *u, ui_rect r) {
     float x = r.x + r.w / 2, y = r.y + r.h / 2;
@@ -22,18 +20,23 @@ static bool press(ui *u, const char *icon) {
             if (w->type == W_ICON && !w->hidden && !strcmp(w->icon, icon)) return click(u, ui_where(w)), true;
     return fprintf(stderr, "no button with the icon \"%s\"\n", icon), false;
 }
+#define JOB 6 /* slow_work.c */
 static double job_seen(ui *u) { return u->im.jobs ? im_job_progress(u->im.jobs) : 1; }
 
-int tutorial_picture(ui *u) {
+int im_run(const char *title, float w, float h, im_fn frame, void *app) {
+    ui *u = im_ready(title, w, h, frame, app);
     const char *out = getenv("IMUI_DOCS_OUT");
-    char file[1024];
-    snprintf(file, sizeof file, "%s/tutorial/step%d.png", out ? out : ".", STEP);
+    char name[32], file[1024];
+    if (!u) return fprintf(stderr, "no fonts\n"), 1;
+    if (STEP == JOB) snprintf(name, sizeof name, "slow_work");
+    else snprintf(name, sizeof name, "step%d", STEP);
+    snprintf(file, sizeof file, "%s/tutorial/%s.png", out ? out : ".", name);
     srand(5); /* the same rolls in every picture */
-    for (int i = 0; i < (STEP == 1 ? 0 : STEP < 4 ? 1 : 8); i++)
+    for (int i = 0; i < (STEP == 1 || STEP == JOB ? 0 : STEP < 4 ? 1 : 8); i++)
         if (!press(u, "dice")) return 1;
     if (STEP == 5) click(u, u->menus[1]->bar);
-    if (STEP == 6) {
-        if (!press(u, "play")) return 1;
+    if (STEP == JOB) {
+        if (!press(u, "dice")) return 1;
         while (job_seen(u) < 0.5) Sleep(1), ui_tick(u, 0.05);
     }
     ui_mouse_move(u, 1, 300);
@@ -43,5 +46,6 @@ int tutorial_picture(ui *u) {
         Sleep(1), ui_tick(u, 0.05);
     }
     remove("tutorial_unused.png");
+    ui_destroy(u);
     return 0;
 }

@@ -72,10 +72,11 @@ ui_rgb ui_hsl_to_rgb(const float hsl[3]);
 /* ---- app ---- */
 /* Full path of a file next to the program, as in ui_beside_exe("ui/fonts", buf, sizeof buf). Returns buf. */
 const char *ui_beside_exe(const char *name, char *buf, size_t cap);
-ui *ui_create(const char *font_dir, const char *icon_dir);
+ui *ui_create(const char *font_dir, const char *icon_dir); /* NULL: the fonts are not there */
 void ui_destroy(ui *u);
 ui_theme *ui_get_theme(ui *u);
 void ui_use_theme_file(ui *u, const char *path);  /* loads now, then watches it */
+void ui_use_theme(ui *u, const char *name);       /* "dark", "tan" or your own: ui/themes/<name>.ini next to the exe */
 void ui_use_layout_file(ui *u, const char *path); /* call after im_start, which makes the panels */
 bool ui_save_layout(ui *u);
 bool ui_save_theme(ui *u);

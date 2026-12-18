@@ -9,23 +9,28 @@ are part of Windows, so an app ships no UI DLLs.
 unzip it and start `imui_demo.exe`. It is not signed, so Windows may ask whether to run it.
 
 ```c
-static void frame(ui *u, double seconds, void *data) {
+static void frame(ui *u, void *data) {
     settings *s = data;
     if (!im_panel(u, "sound", "Sound", 252, 0, UI_TITLE_BUTTONS, 0xff5a5a)) return;
     if (im_icon_button(u, IM_BELOW, "play", "Play")) play(s);
     im_label(u, IM_RIGHT, IM_FILL, UI_text, "Volume: %.0f", s->volume);
     im_slider(u, IM_BELOW, IM_FILL, &s->volume, 0, 100, "Volume");
 }
+
+int main(void) {
+    settings s = {.volume = 70};
+    return im_run("My app", 576, 324, frame, &s);
+}
 ```
 
 - **One function is the whole UI.** Your variables hold the values; there are no callbacks to connect.
 - **Icons come first.** Buttons are icons, with their name on hover. Text in a button is possible, but an extra for the
   rare case, not the standard.
-- **Widgets place themselves** with `IM_BELOW` and `IM_RIGHT`, or go exactly where you say with two numbers.
+- **Widgets place themselves** with `IM_BELOW` and `IM_RIGHT`, or go exactly where you say with `im_at(8, 6)`.
 - **Frames run only when something happens**, so an idle app uses next to no CPU.
 - **Easy to restyle.** Colors and sizes are in an `.ini` file, panel positions in another, icons are SVG files. All of
   them reload while the app runs.
-- **Background jobs** hand their result to the UI without locks.
+- **[Background jobs](docs/slow_work.md)** hand their result to the UI without locks.
 - Japanese text and input, and sharp drawing at any display scale.
 
 It is young (0.x): function names may still change between versions. [DESIGN.md](DESIGN.md) lists what is missing.
@@ -46,7 +51,7 @@ It is young (0.x): function names may still change between versions. [DESIGN.md]
 include(FetchContent)
 FetchContent_Declare(hina_imui
     GIT_REPOSITORY https://github.com/Hinaichigo25/hina-imui.git
-    GIT_TAG v0.4.0)
+    GIT_TAG v0.5.0)
 FetchContent_MakeAvailable(hina_imui)
 
 target_link_libraries(myapp PRIVATE hina::imui)
@@ -58,8 +63,9 @@ With Visual Studio, a window app (`WIN32`) that starts at `main` also needs
 
 ## Learn it
 
-- **[Your first app](docs/tutorial.md):** a small dice app in six steps.
+- **[Your first app](docs/tutorial.md):** a small dice app in five short steps.
 - **[Widgets](docs/widgets.md):** a picture and the code for every widget.
+- **[Slow work](docs/slow_work.md):** keeping the window alive while something takes long.
 - [starter](starter) is a complete small app to copy, and [demo/demo.c](demo/demo.c) a bigger one to look around in.
 - [src/im.h](src/im.h) has every function with its exact parameters.
 
@@ -73,7 +79,7 @@ The copies are refreshed at every build, so edit the originals, and save what yo
 - **An app:** change `GIT_TAG` to the new version and build. Every app picks its own moment, so a change here never
   breaks one by surprise. [CHANGELOG.md](CHANGELOG.md) says what is different.
 - **The library:** change it here, run `build.bat test`, note it in `CHANGELOG.md`, raise `VERSION` in `CMakeLists.txt`,
-  commit, then `git tag v0.4.1` and `git push origin main v0.4.1`. GitHub then tests it and
+  commit, then `git tag v0.5.1` and `git push origin main v0.5.1`. GitHub then tests it and
   puts the demo on the Releases page.
 - **Both at once:** point an app at your local copy, and every edit is in its next build:
   `cmake -B build -DFETCHCONTENT_SOURCE_DIR_HINA_IMUI=C:/path/to/hina-imui`

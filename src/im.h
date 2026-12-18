@@ -1,13 +1,17 @@
 /*
  * im.h - write the UI as one function that runs for every frame. No callbacks, nothing to keep in step.
  *
- *     static void frame(ui *u, double seconds, void *app) {
+ *     static void frame(ui *u, void *app) {
  *         settings *s = app;
  *         if (im_panel(u, "sound", "Sound", 252, 0, UI_TITLE_BUTTONS, 0xff5a5a)) {
  *             if (im_icon_button(u, IM_BELOW, "play", "Play")) play(s);
  *             im_label(u, IM_RIGHT, IM_FILL, UI_text, "Volume: %.0f", s->volume);
  *             im_slider(u, IM_BELOW, IM_FILL, &s->volume, 0, 100, "Volume");
  *         }
+ *     }
+ *     int main(void) {
+ *         settings s = {.volume = 70};
+ *         return im_run("My app", 400, 300, frame, &s);
  *     }
  *
  * Your variables hold the values. A widget shows the variable it points to, writes to it when the user changes it, and
@@ -17,7 +21,6 @@
  * before each repaint; about 60 times a second while im_again is called; and when the time given to im_again_in is over. It
  * does not run while nothing happens.
  * So do slow work only when something returned true, never in every frame.
- * `seconds` is the time that passed while something moved or waited. Added up, it is exact; in most calls it is 0.
  *
  * A widget needs no name. One at an exact position is recognized by its panel, kind and position, so keep that fixed: one
  * that moves every frame would be a new widget each time (draw moving things in im_custom). One placed with IM_BELOW or
@@ -33,26 +36,39 @@
 extern "C" {
 #endif
 
-typedef void (*im_fn)(ui *u, double seconds, void *app);
+typedef void (*im_fn)(ui *u, void *app);
+/* The whole program: opens a window this large, calls frame until it is closed, and returns what main should return. Fonts,
+ * icons and themes come from the "ui" folder next to the exe, and so does ui/layout.ini if it exists: a size in it counts
+ * instead of w and h. ui_set_size and the like can be called in the first frame. */
+int im_run(const char *title, float w, float h, im_fn frame, void *app);
+/* The same in steps, for an app that does things in between or has its files somewhere else:
+ *     ui_create, ui_set_title, ui_use_theme_file, im_start, ui_use_layout_file, ui_run, ui_destroy */
 void im_start(ui *u, im_fn fn, void *app); /* also runs it once, so the panels exist for ui_use_layout_file */
+/* In the frame function: the time that passed while something moved or waited. Added up, it is exact; in most frames it is 0. */
+double im_seconds(ui *u);
 void im_again(ui *u);                      /* something is moving: run another frame soon */
 void im_again_in(ui *u, double seconds);   /* or only after this long, for a slideshow or a note that goes away. The shortest counts */
 
 /* ---- where things go ----
- * Every widget takes x and y inside its panel. Instead of two numbers you can write one of these:
- *     IM_BELOW   on a new line, under everything so far
- *     IM_RIGHT   on the same line, to the right of the last widget; a line's widgets are centered on each other
+ * Every widget is told where to go in its panel:
+ *     IM_BELOW      on a new line, under everything so far
+ *     IM_RIGHT      on the same line, to the right of the last widget; a line's widgets are centered on each other
+ *     im_at(8, 6)   exactly there
  * Widths and heights you pass can be a number, or:
  *     IM_FILL    up to the panel's edge, also when the panel is resized
  *     -40        the same, but leaving 40 for what comes after it
  *     IM_FIT     as wide as the text (labels and checkboxes)
  * A panel with width or height 0 fits its contents. Panels the layout file does not mention are placed side by side. */
-#define IM_BELOW (-1e6f), 0.0f
-#define IM_RIGHT (-1e6f), 1.0f
+typedef struct im_pos { float x, y; } im_pos;
+#ifdef __cplusplus
+#define im_at(x, y) (im_pos{(float)(x), (float)(y)})
+#else
+#define im_at(x, y) ((im_pos){(float)(x), (float)(y)})
+#endif
+#define IM_BELOW im_at(-1e6f, 0)
+#define IM_RIGHT im_at(-1e6f, 1)
 #define IM_FILL 0.0f
 #define IM_FIT (-1e6f)
-/* IM_BELOW and IM_RIGHT are two numbers each, so `first ? IM_BELOW : IM_RIGHT` compiles but puts things in wrong places.
- * Write two calls instead. */
 
 /* False while the panel is closed or collapsed: skip its widgets. */
 bool im_panel(ui *u, const char *id, const char *title, float w, float h, int flags, ui_rgb accent);
@@ -60,6 +76,9 @@ bool im_is_open(ui *u, const char *id);
 void im_open(ui *u, const char *id, bool open);
 /* Before im_panel: puts it exactly there. Call it in every frame; the user cannot move that panel, and it is not in the layout file. */
 void im_place(ui *u, ui_rect where);
+/* A plain part of the window without title or border color, such as a toolbar or side bar: a panel that is exactly there.
+ * Widths inside it are real ones: all of it is where.w wide. ui_body is the room there is. */
+bool im_area(ui *u, const char *id, ui_rect where);
 /* A panel that is there while *open is true. It opens in the middle, in front. Esc and its close button set *open to false.
  * UI_MODAL in flags: until then nothing else in the window reacts, not even im_key outside of its widgets. So call your
  * shortcuts before any panel, and the dialog's own ones inside its if. */
@@ -76,31 +95,31 @@ void im_button_text(ui *u, const char *text);
 
 /* ---- widgets. tip: hover text, or NULL ---- */
 #if defined(__GNUC__)
-__attribute__((format(gnu_printf, 6, 7)))
+__attribute__((format(gnu_printf, 5, 6)))
 #endif
-void im_label(ui *u, float x, float y, float w, ui_color color, const char *fmt, ...);
+void im_label(ui *u, im_pos pos, float w, ui_color color, const char *fmt, ...);
 /* Goes on in the next line where it has to, and after \n; its height follows. Any length, and % is nothing special. */
-void im_text(ui *u, float x, float y, float w, ui_color color, const char *text);
-void im_icon(ui *u, float x, float y, float size, const char *icon); /* icon: kept */
-bool im_icon_button(ui *u, float x, float y, const char *icon, const char *tip);
-bool im_toggle(ui *u, float x, float y, const char *icon, const char *tip, bool *on);
-bool im_checkbox(ui *u, float x, float y, float w, const char *text, bool *on);
-bool im_choice(ui *u, float x, float y, const char *const *icons, const char *const *tips, int n, int *value); /* arrays: kept */
-bool im_tabs(ui *u, float x, float y, float w, const char *const *icons, const char *const *names, int n, int *value); /* kept */
-bool im_dropdown(ui *u, float x, float y, float w, const char *const *items, int n, int *value); /* kept */
-bool im_tags(ui *u, float x, float y, float w, const char *const *items, int n, int *value); /* kept; -1 for none */
-bool im_rating(ui *u, float x, float y, int *value); /* -3 to 3 */
-bool im_number(ui *u, float x, float y, float w, double *value, double lo, double hi, double step);
-bool im_slider(ui *u, float x, float y, float w, double *value, double lo, double hi, const char *tip);
-bool im_color_slider(ui *u, float x, float y, float w, double *value, double lo, double hi, const char *tip,
+void im_text(ui *u, im_pos pos, float w, ui_color color, const char *text);
+void im_icon(ui *u, im_pos pos, float size, const char *icon); /* icon: kept */
+bool im_icon_button(ui *u, im_pos pos, const char *icon, const char *tip);
+bool im_toggle(ui *u, im_pos pos, const char *icon, const char *tip, bool *on);
+bool im_checkbox(ui *u, im_pos pos, float w, const char *text, bool *on);
+bool im_choice(ui *u, im_pos pos, const char *const *icons, const char *const *tips, int n, int *value); /* arrays: kept */
+bool im_tabs(ui *u, im_pos pos, float w, const char *const *icons, const char *const *names, int n, int *value); /* kept */
+bool im_dropdown(ui *u, im_pos pos, float w, const char *const *items, int n, int *value); /* kept */
+bool im_tags(ui *u, im_pos pos, float w, const char *const *items, int n, int *value); /* kept; -1 for none */
+bool im_rating(ui *u, im_pos pos, int *value); /* -3 to 3 */
+bool im_number(ui *u, im_pos pos, float w, double *value, double lo, double hi, double step);
+bool im_slider(ui *u, im_pos pos, float w, double *value, double lo, double hi, const char *tip);
+bool im_color_slider(ui *u, im_pos pos, float w, double *value, double lo, double hi, const char *tip,
                      const ui_rgb *colors, int n); /* colors: kept */
-bool im_range(ui *u, float x, float y, float w, double *low, double *high, double lo, double hi, const char *tip);
-bool im_knob(ui *u, float x, float y, float size, double *value, double lo, double hi, const char *tip);
-void im_progress(ui *u, float x, float y, float w, double fraction);
-void im_meter(ui *u, float x, float y, float w, float h, double level);
-bool im_textbox(ui *u, float x, float y, float w, char *buf, size_t cap, const char *hint); /* UTF-8; cap limits the text */
+bool im_range(ui *u, im_pos pos, float w, double *low, double *high, double lo, double hi, const char *tip);
+bool im_knob(ui *u, im_pos pos, float size, double *value, double lo, double hi, const char *tip);
+void im_progress(ui *u, im_pos pos, float w, double fraction);
+void im_meter(ui *u, im_pos pos, float w, float h, double level);
+bool im_textbox(ui *u, im_pos pos, float w, char *buf, size_t cap, const char *hint); /* UTF-8; cap limits the text */
 /* draw runs while painting. at: NULL, or where along it (0..1) the user clicked or dragged. */
-bool im_custom(ui *u, float x, float y, float w, float h, ui_draw_fn draw, void *ud, double *at);
+bool im_custom(ui *u, im_pos pos, float w, float h, ui_draw_fn draw, void *ud, double *at);
 
 /* A drawing that gets the whole mouse: a picture to zoom, a map, a place to paint. True when something happened. */
 typedef struct im_mouse {
@@ -116,14 +135,14 @@ typedef struct im_mouse {
     float wheel;           /* notches, up is positive. Touchpads send small parts of one */
     int mods;              /* UI_SHIFT, UI_CTRL and UI_ALT */
 } im_mouse;
-bool im_canvas(ui *u, float x, float y, float w, float h, ui_draw_fn draw, void *ud, im_mouse *mouse);
+bool im_canvas(ui *u, im_pos pos, float w, float h, ui_draw_fn draw, void *ud, im_mouse *mouse);
 
 /* cell is asked only for rows in view. Change your rows after the calls for a list, not before them: there the row of a click
  * still counts in the rows the user saw. Set *row to IM_TOP after changing the contents: back to the top, first row selected. */
 #define IM_TOP (-1)
-bool im_list(ui *u, float x, float y, float w, float h, const ui_column *cols, int ncols, /* cols: kept */
+bool im_list(ui *u, im_pos pos, float w, float h, const ui_column *cols, int ncols, /* cols: kept */
              int rows, ui_cell_fn cell, void *ud, int *row);
-bool im_tree(ui *u, float x, float y, float w, float h, const ui_node *nodes, int n, int *node); /* nodes: kept */
+bool im_tree(ui *u, im_pos pos, float w, float h, const ui_node *nodes, int n, int *node); /* nodes: kept */
 
 /* ---- after a widget, for that one ---- */
 bool im_sort(ui *u, int *column, bool *descending); /* list titles become clickable; -1 for unsorted. True: sort now */
@@ -172,9 +191,9 @@ void im_later(ui *u, void (*fn)(void *data), void *data);
  *             im_job_report(job, (double)i / n);
  *         }
  *     }
- *     if (im_icon_button(u, 10, 10, "search", "Search")) im_job_start(u, &s->job, search, &s->found);
+ *     if (im_icon_button(u, IM_BELOW, "search", "Search")) im_job_start(u, &s->job, search, &s->found);
  *     if (im_job_done(u, &s->job)) show(&s->found);                  once, when the thread has ended
- *     im_progress(u, 10, 50, 200, im_job_progress(s->job));
+ *     im_progress(u, IM_BELOW, IM_FILL, im_job_progress(s->job));
  *
  * No locks needed as long as you keep one rule: between start and done, `data` belongs to the thread and the UI leaves it
  * alone. Call im_job_done outside im_panel's if, or a closed panel keeps the result waiting. Jobs still running when the
@@ -197,6 +216,7 @@ ui_rect im_panel_where(ui *u, const char *id);
 void im_menu(ui *u, const char *title);
 bool im_item(ui *u, const char *text, const char *icon); /* icon: NULL for none. True when picked. "Save\tCtrl+S": the key at the right */
 bool im_tick(ui *u, const char *text, bool on);
+void im_tick_panel(ui *u, const char *id, const char *text); /* ticked while that panel is open; opens and closes it */
 void im_menu_line(ui *u);
 void im_menu_slider(ui *u, const char *text, float *value, float lo, float hi);
 void im_submenu(ui *u, const char *text, const char *icon); /* the items up to im_submenu_end are in it. Not inside another */

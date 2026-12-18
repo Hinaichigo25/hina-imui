@@ -107,6 +107,11 @@ void ui_use_theme_file(ui *u, const char *path) {
     ui_theme_load(&u->th, path);
     u->dirty = true;
 }
+void ui_use_theme(ui *u, const char *name) {
+    char file[128], path[PATH_CAP];
+    snprintf(file, sizeof file, "ui/themes/%s.ini", name);
+    ui_use_theme_file(u, ui_beside_exe(file, path, sizeof path));
+}
 void ui_use_layout_file(ui *u, const char *path) {
     ui_watch_file(&u->wlayout, path);
     ui_layout_load(u, NULL);
@@ -1427,6 +1432,30 @@ bool ui_close(ui *u) {
     return false;
 }
 
+bool ui_list_moving(const ui *u) {
+    for (int i = 0; i < u->npanels; i++)
+        for (const ui_w *w = u->panels[i]->first; w; w = w->next)
+            if (w->type == W_LIST && w->scroll != w->scroll_to) return true;
+    return false;
+}
+#define BLINK 0.53
+#define TIP_AFTER 0.45
+#define LOOK_EVERY 0.25
+/* Everything ui_tick does by itself needs a line here, or it waits for the next mouse move. */
+double ui_next_tick(const ui *u) {
+    const double soon = 0.05;
+    double t = 1e6;
+    if (u->animate || u->capture || u->im.jobs || ui_list_moving(u)) return soon;
+    if (atomic_load((atomic_bool *)&u->im.wake) || atomic_load((atomic_bool *)&u->im.news)) return soon;
+    for (int i = 0; i < u->npanels; i++)
+        for (const ui_w *w = u->panels[i]->first; w; w = w->next)
+            if (w->type == W_METER && w->val2 != w->val) return soon;
+    if (u->im.fn && u->im.due > 0) t = fmin(t, u->im.due - u->im.time);
+    if (u->focus && u->focus->type == W_TEXT) t = fmin(t, BLINK - u->blink_t);
+    if (u->tip[0] && !u->tip_on) t = fmin(t, TIP_AFTER - u->hover_t);
+    if (u->look_t > 0) t = fmin(t, LOOK_EVERY - u->watch_t);
+    return t < 1e6 ? fmax(t, 0) : -1;
+}
 void ui_tick(ui *u, double s) {
     for (int i = 0; i < u->npanels && !u->im.busy; i++) forget_old(u, u->panels[i]);
     place_bar(u);
@@ -1440,9 +1469,9 @@ void ui_tick(ui *u, double s) {
         u->im.wake_t += s, u->dirty = true;
         if (u->im.wake_t > 0.1) ui_frame_now(u); /* minimized, again */
     }
-    u->blink_t += s, u->hover_t += s, u->watch_t += s;
-    if (u->focus && u->focus->type == W_TEXT && u->blink_t > 0.53) u->blink_t = 0, u->caret_on = !u->caret_on, u->dirty = true;
-    if (u->tip[0] && !u->tip_on && u->hover_t > 0.45) u->tip_on = true, u->dirty = true;
+    u->blink_t += s, u->hover_t += s, u->watch_t += s, u->look_t -= s;
+    if (u->focus && u->focus->type == W_TEXT && u->blink_t > BLINK) u->blink_t = 0, u->caret_on = !u->caret_on, u->dirty = true;
+    if (u->tip[0] && !u->tip_on && u->hover_t > TIP_AFTER) u->tip_on = true, u->dirty = true;
     if (u->capture) {
         u->repeat_t += s;
         while (u->capture && u->repeat_t > 0) { /* the app may take the widget away as it changes */
@@ -1465,7 +1494,7 @@ void ui_tick(ui *u, double s) {
             w->scroll = fabs(d) < 0.5 ? w->scroll_to : w->scroll + d * (1 - exp(-s * 22));
             u->dirty = true;
         }
-    if (u->watch_t > 0.25) {
+    if (u->watch_t > LOOK_EVERY) {
         u->watch_t = 0;
         if (ui_file_changed(&u->wtheme)) ui_theme_load(&u->th, u->wtheme.path), u->dirty = true;
         if (ui_file_changed(&u->wlayout)) ui_layout_load(u, NULL), u->dirty = true;

@@ -1,6 +1,6 @@
 # hina-imui: an immediate-mode UI library for Windows desktop apps. See README.md for how a project uses it.
 cmake_minimum_required(VERSION 3.21)
-project(hina_imui VERSION 0.4.0 LANGUAGES C)
+project(hina_imui VERSION 0.5.0 LANGUAGES C)
 
 option(HINA_IMUI_BUILD_DEMO "Build the widget demo" ${PROJECT_IS_TOP_LEVEL})
 option(HINA_IMUI_BUILD_TESTS "Build the tests" ${PROJECT_IS_TOP_LEVEL})
@@ -25,7 +25,7 @@ target_compile_options(hina_imui PRIVATE ${_hina_imui_flags})
 
 # hina_imui_files(<app> [<folder>])
 # Puts the fonts, icons and themes in a "ui" folder next to the app's exe, at every build. Files in your own <folder>
-# are copied on top, so it can add icons and a layout, or replace a theme.
+# are copied on top, so it can add icons and a layout, or replace a theme. It may be made later, or never.
 function(hina_imui_files app)
     set(_copy copy_directory)
     if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.26)
@@ -34,6 +34,9 @@ function(hina_imui_files app)
     set(_own)
     if(ARGC GREATER 1)
         get_filename_component(_dir "${ARGV1}" ABSOLUTE)
+        file(GLOB _there LIST_DIRECTORIES true CONFIGURE_DEPENDS "${_dir}") # looks again at every build
+    endif()
+    if(_there)
         set(_own COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_dir}" "$<TARGET_FILE_DIR:${app}>/ui")
     endif()
     add_custom_target(${app}_ui_files ALL
@@ -85,12 +88,19 @@ if(HINA_IMUI_BUILD_TESTS)
     _hina_imui_doc(docs_widgets docs/widgets.c)
     target_compile_definitions(docs_widgets PRIVATE IMUI_FILES="${CMAKE_CURRENT_LIST_DIR}/ui")
     foreach(i RANGE 1 6)
-        _hina_imui_doc(docs_step${i} docs/tutorial/step${i}.c docs/tutorial/picture.c)
-        target_compile_definitions(docs_step${i} PRIVATE STEP=${i} ui_run=tutorial_picture)
+        set(_page step${i})
+        if(i EQUAL 6)
+            set(_page slow_work)
+        endif()
+        _hina_imui_doc(docs_${_page} docs/tutorial/${_page}.c docs/tutorial/picture.c)
+        target_compile_definitions(docs_${_page} PRIVATE STEP=${i} im_run=tutorial_picture)
+        if(NOT MSVC)
+            target_compile_options(docs_${_page} PRIVATE -Wno-unused-parameter) # frame's data, in step 1
+        endif()
         if(i EQUAL 1)
-            hina_imui_files(docs_step1 docs/tutorial/ui)
+            hina_imui_files(docs_step1)
         else()
-            add_dependencies(docs_step${i} docs_step1_ui_files) # one folder for all six
+            add_dependencies(docs_${_page} docs_step1_ui_files) # one folder for all of them
         endif()
     endforeach()
     _hina_imui_doc(t_docs tests/t_docs.c) # last: build.bat docs may just have drawn a new picture

@@ -40,12 +40,12 @@ static double passed(ui *u) {
 }
 static void pass(ui *u, double seconds) {
     struct im *m = &u->im;
-    m->busy = true, m->serial++;
+    m->busy = true, m->serial++, m->seconds = seconds;
     m->keys = m->drops = m->follow = false;
     m->panel = NULL, m->last = NULL, m->menu = NULL, m->stick = 0, m->off = false, m->gap = 0, m->words = NULL;
     m->at = m->opened = false, m->due = 0, m->in = 0;
     u->animate = false;
-    m->fn(u, seconds, m->app);
+    m->fn(u, m->app);
     panel_end(u);
     for (int i = 0; i < u->npanels; i++) { /* what was not called is not shown */
         ui_panel *p = u->panels[i];
@@ -114,6 +114,35 @@ void im_start(ui *u, im_fn fn, void *app) {
     u->im.fn = fn, u->im.app = app;
     pass(u, 0);
     settle(u);
+}
+double im_seconds(ui *u) { return u->im.seconds; }
+ui *im_ready(const char *title, float w, float h, im_fn frame, void *app) {
+    char fonts[PATH_CAP], icons[PATH_CAP], layout[PATH_CAP];
+    ui *u = ui_create(ui_beside_exe("ui/fonts", fonts, sizeof fonts), ui_beside_exe("ui/icons", icons, sizeof icons));
+    if (!u) return NULL;
+    ui_set_title(u, title);
+    ui_use_theme(u, "dark");
+    ui_set_size(u, w, h, fminf(w, u->min_w), fminf(h, u->min_h));
+    u->base_w = w, u->base_h = h; /* where the layout file has no size */
+    im_start(u, frame, app);
+    float now_w = u->normal_w, now_h = u->normal_h;
+    ui_use_layout_file(u, ui_beside_exe("ui/layout.ini", layout, sizeof layout));
+    if (now_w != w || now_h != h) ui_set_size(u, now_w, now_h, u->min_w, u->min_h); /* the first frame asked for another */
+    return u;
+}
+int im_run(const char *title, float w, float h, im_fn frame, void *app) {
+    ui *u = im_ready(title, w, h, frame, app);
+    if (!u) {
+        char dir[PATH_CAP], say[PATH_CAP + 128];
+        WCHAR text[PATH_CAP + 128] = {0};
+        snprintf(say, sizeof say, "The fonts could not be loaded. They belong in this folder:\n%s", ui_beside_exe("ui/fonts", dir, sizeof dir));
+        ui_wide(say, text, PATH_CAP + 128);
+        MessageBoxW(NULL, text, L"hina-imui", MB_ICONERROR);
+        return 1;
+    }
+    int result = ui_run(u);
+    ui_destroy(u);
+    return result;
 }
 void im_again(ui *u) { u->animate = true; }
 void im_again_in(ui *u, double s) {
@@ -342,6 +371,14 @@ bool im_dialog(ui *u, const char *id, const char *title, float w, float h, int f
     ui_panel_show(p, false);
     return false;
 }
+bool im_area(ui *u, const char *id, ui_rect where) {
+    im_place(u, where);
+    if (!im_panel(u, id, "", where.w, where.h, UI_NO_TITLE, 0)) return false;
+    ui_panel *p = u->im.panel;
+    p->dw = where.w, p->dh = where.h; /* nothing grows later: the widgets get their real sizes in each frame */
+    u->im.fit_w = u->im.fit_h = false;
+    return true;
+}
 bool im_opened(ui *u) { return u->im.opened; }
 ui_rect im_panel_where(ui *u, const char *id) {
     const ui_panel *p = find(u, id);
@@ -388,13 +425,14 @@ static ui_w *find_w(ui_panel *p, int type, float x, float y, bool flow, uintptr_
     return NULL;
 }
 /* The widget of this kind at x, y in the open panel, or the next one if it is placed. *now: the user just changed it. */
-static ui_w *get(ui *u, int type, float x, float y, float w, float h, const void *var, const char *text, bool *now) {
+static ui_w *get(ui *u, int type, im_pos pos, float w, float h, const void *var, const char *text, bool *now) {
     struct im *m = &u->im;
     ui_panel *p = m->panel;
     if (!p) { /* a call outside im_panel: say so, rather than crash or stay silent */
         fprintf(stderr, "im.h: a widget (\"%s\") is not inside an im_panel\n", text ? text : "");
         abort();
     }
+    float x = pos.x, y = pos.y;
     bool flow = x == IM_FIT;
     uintptr_t key = flow ? key_of(var, text) : 0;
     place(u, &x, &y, &w, &h, &m->stick);
@@ -443,7 +481,7 @@ static void items(ui *u, ui_w *w, const char *const *a, const char *const *b, in
 }
 static float rows(const ui *u) { return u->th.row_height; }
 
-void im_label(ui *u, float x, float y, float w, ui_color color, const char *fmt, ...) {
+void im_label(ui *u, im_pos pos, float w, ui_color color, const char *fmt, ...) {
     bool now;
     char s[sizeof ((ui_w *)0)->text + 8]; /* more than fits, so that the cut is seen and made between characters */
     va_list a;
@@ -451,7 +489,7 @@ void im_label(ui *u, float x, float y, float w, ui_color color, const char *fmt,
     vsnprintf(s, sizeof s, fmt, a);
     va_end(a);
     if (w == IM_FIT) w = ceilf(ui_text_width(u, s)) + 2;
-    ui_w *n = get(u, W_LABEL, x, y, w, rows(u), NULL, NULL, &now); /* without a key: a label has nothing to lose */
+    ui_w *n = get(u, W_LABEL, pos, w, rows(u), NULL, NULL, &now); /* without a key: a label has nothing to lose */
     set_str(u, n->text, sizeof n->text, s);
     SET(n->color, color);
 }
@@ -461,127 +499,127 @@ static void set_long(ui *u, char **to, const char *s) {
     if (!(*to = _strdup(s))) abort();
     u->dirty = true;
 }
-void im_text(ui *u, float x, float y, float w, ui_color color, const char *text) {
+void im_text(ui *u, im_pos pos, float w, ui_color color, const char *text) {
     const struct im *m = &u->im;
     const ui_panel *p = m->panel;
     bool now, fill = w <= 0 && w != IM_FIT;
     float real = w;
     if (w == IM_FIT) real = w = ceilf(ui_text_width(u, text)) + 2;
-    if (p && fill) real = fmaxf(8, p->dw - PAD + w - (x != IM_FIT ? x : y == 1 && m->flow.any ? m->flow.right + GAP + m->gap : PAD));
+    if (p && fill) real = fmaxf(8, p->dw - PAD + w - (pos.x != IM_FIT ? pos.x : pos.y == 1 && m->flow.any ? m->flow.right + GAP + m->gap : PAD));
     if (p && (m->stick ? m->stick & UI_GROW_X : fill)) real = fmaxf(8, real + ui_panel_rect(p).w - p->dw); /* as wide as it is now: that decides the height */
-    ui_w *n = get(u, W_PARA, x, y, w, ui_text_height(u, text, real), NULL, NULL, &now);
+    ui_w *n = get(u, W_PARA, pos, w, ui_text_height(u, text, real), NULL, NULL, &now);
     set_long(u, &n->para, text);
     SET(n->color, color);
 }
 static void draw_icon(ui *u, ui_rect r, void *name) { ui_icon(u, name, r); }
-void im_icon(ui *u, float x, float y, float size, const char *icon) {
-    im_custom(u, x, y, size, size, draw_icon, (void *)icon, NULL);
+void im_icon(ui *u, im_pos pos, float size, const char *icon) {
+    im_custom(u, pos, size, size, draw_icon, (void *)icon, NULL);
 }
-static ui_w *button(ui *u, int type, float x, float y, const char *icon, const char *tip, const void *var, bool *now) {
+static ui_w *button(ui *u, int type, im_pos pos, const char *icon, const char *tip, const void *var, bool *now) {
     const char *words = u->im.words && *u->im.words ? u->im.words : NULL;
     float size = u->th.button;
-    ui_w *n = get(u, type, x, y, size + (words ? ceilf(ui_text_width(u, words)) + 8 : 0), size, var, icon, now);
+    ui_w *n = get(u, type, pos, size + (words ? ceilf(ui_text_width(u, words)) + 8 : 0), size, var, icon, now);
     set_str(u, n->icon, sizeof n->icon, icon);
     set_str(u, n->text, sizeof n->text, tip);
     if (words) set_long(u, &n->para, words);
     else if (n->para) free(n->para), n->para = NULL, u->dirty = true;
     return n;
 }
-bool im_icon_button(ui *u, float x, float y, const char *icon, const char *tip) {
+bool im_icon_button(ui *u, im_pos pos, const char *icon, const char *tip) {
     bool now;
-    button(u, W_ICON, x, y, icon, tip, NULL, &now);
+    button(u, W_ICON, pos, icon, tip, NULL, &now);
     return now;
 }
-bool im_toggle(ui *u, float x, float y, const char *icon, const char *tip, bool *on) {
+bool im_toggle(ui *u, im_pos pos, const char *icon, const char *tip, bool *on) {
     bool now;
-    ui_w *n = button(u, W_TOGGLE, x, y, icon, tip, on, &now);
+    ui_w *n = button(u, W_TOGGLE, pos, icon, tip, on, &now);
     return sync_bool(u, n, on, now);
 }
-bool im_checkbox(ui *u, float x, float y, float w, const char *text, bool *on) {
+bool im_checkbox(ui *u, im_pos pos, float w, const char *text, bool *on) {
     bool now;
     if (w == IM_FIT) w = ceilf(ui_text_width(u, text)) + 24;
-    ui_w *n = get(u, W_CHECK, x, y, w, rows(u), on, text, &now);
+    ui_w *n = get(u, W_CHECK, pos, w, rows(u), on, text, &now);
     set_str(u, n->text, sizeof n->text, text);
     return sync_bool(u, n, on, now);
 }
-bool im_choice(ui *u, float x, float y, const char *const *icons, const char *const *tips, int count, int *value) {
+bool im_choice(ui *u, im_pos pos, const char *const *icons, const char *const *tips, int count, int *value) {
     bool now;
-    ui_w *n = get(u, W_CHOICE, x, y, u->th.button * (float)count, u->th.button, value, NULL, &now);
+    ui_w *n = get(u, W_CHOICE, pos, u->th.button * (float)count, u->th.button, value, NULL, &now);
     items(u, n, icons, tips, count);
     return sync_int(u, n, value, 0, count - 1, now);
 }
-bool im_tabs(ui *u, float x, float y, float w, const char *const *icons, const char *const *names, int count, int *value) {
+bool im_tabs(ui *u, im_pos pos, float w, const char *const *icons, const char *const *names, int count, int *value) {
     bool now;
-    ui_w *n = get(u, W_TABS, x, y, w, rows(u) + 6, value, NULL, &now);
+    ui_w *n = get(u, W_TABS, pos, w, rows(u) + 6, value, NULL, &now);
     items(u, n, names, icons, count);
     return sync_int(u, n, value, 0, count - 1, now);
 }
-bool im_dropdown(ui *u, float x, float y, float w, const char *const *names, int count, int *value) {
+bool im_dropdown(ui *u, im_pos pos, float w, const char *const *names, int count, int *value) {
     bool now;
-    ui_w *n = get(u, W_DROP, x, y, w, rows(u) + 4, value, NULL, &now);
+    ui_w *n = get(u, W_DROP, pos, w, rows(u) + 4, value, NULL, &now);
     items(u, n, names, NULL, count);
     return sync_int(u, n, value, 0, count - 1, now);
 }
-bool im_tags(ui *u, float x, float y, float w, const char *const *names, int count, int *value) {
+bool im_tags(ui *u, im_pos pos, float w, const char *const *names, int count, int *value) {
     bool now;
-    ui_w *n = get(u, W_TAGS, x, y, w, 60, value, NULL, &now);
+    ui_w *n = get(u, W_TAGS, pos, w, 60, value, NULL, &now);
     items(u, n, names, NULL, count > 32 ? 32 : count);
     return sync_int(u, n, value, -1, n->nitems - 1, now);
 }
-bool im_rating(ui *u, float x, float y, int *value) {
+bool im_rating(ui *u, im_pos pos, int *value) {
     bool now;
-    ui_w *n = get(u, W_RATING, x, y, 7 * 30, 28, value, "rating", &now);
+    ui_w *n = get(u, W_RATING, pos, 7 * 30, 28, value, "rating", &now);
     return sync_int(u, n, value, -3, 3, now);
 }
-bool im_number(ui *u, float x, float y, float w, double *value, double lo, double hi, double step) {
+bool im_number(ui *u, im_pos pos, float w, double *value, double lo, double hi, double step) {
     bool now;
-    ui_w *n = get(u, W_NUMBER, x, y, w, rows(u) + 4, value, NULL, &now);
+    ui_w *n = get(u, W_NUMBER, pos, w, rows(u) + 4, value, NULL, &now);
     n->step = step;
     sync(u, n, value, lo, hi, now);
     return now;
 }
-bool im_color_slider(ui *u, float x, float y, float w, double *value, double lo, double hi, const char *tip,
+bool im_color_slider(ui *u, im_pos pos, float w, double *value, double lo, double hi, const char *tip,
                      const ui_rgb *colors, int count) {
     bool now;
-    ui_w *n = get(u, W_SLIDER, x, y, w, rows(u), value, tip, &now);
+    ui_w *n = get(u, W_SLIDER, pos, w, rows(u), value, tip, &now);
     n->colors = colors, n->ncolors = count;
     set_str(u, n->text, sizeof n->text, tip);
     sync(u, n, value, lo, hi, now);
     return now;
 }
-bool im_slider(ui *u, float x, float y, float w, double *value, double lo, double hi, const char *tip) {
-    return im_color_slider(u, x, y, w, value, lo, hi, tip, NULL, 0);
+bool im_slider(ui *u, im_pos pos, float w, double *value, double lo, double hi, const char *tip) {
+    return im_color_slider(u, pos, w, value, lo, hi, tip, NULL, 0);
 }
-bool im_range(ui *u, float x, float y, float w, double *low, double *high, double lo, double hi, const char *tip) {
+bool im_range(ui *u, im_pos pos, float w, double *low, double *high, double lo, double hi, const char *tip) {
     bool now;
-    ui_w *n = get(u, W_RANGE, x, y, w, rows(u), low, tip, &now);
+    ui_w *n = get(u, W_RANGE, pos, w, rows(u), low, tip, &now);
     set_str(u, n->text, sizeof n->text, tip);
     sync(u, n, low, lo, hi, now);
     if (now) *high = n->val2;
     else SET(n->val2, limit(*high, n->val, hi));
     return now;
 }
-bool im_knob(ui *u, float x, float y, float size, double *value, double lo, double hi, const char *tip) {
+bool im_knob(ui *u, im_pos pos, float size, double *value, double lo, double hi, const char *tip) {
     bool now;
-    ui_w *n = get(u, W_KNOB, x, y, size, size, value, tip, &now);
+    ui_w *n = get(u, W_KNOB, pos, size, size, value, tip, &now);
     if (n->fresh) n->step = *value; /* a double-click goes back to this */
     set_str(u, n->text, sizeof n->text, tip);
     sync(u, n, value, lo, hi, now);
     return now;
 }
-void im_progress(ui *u, float x, float y, float w, double fraction) {
+void im_progress(ui *u, im_pos pos, float w, double fraction) {
     bool now;
-    ui_w *n = get(u, W_PROGRESS, x, y, w, 16, NULL, NULL, &now);
+    ui_w *n = get(u, W_PROGRESS, pos, w, 16, NULL, NULL, &now);
     sync(u, n, &fraction, 0, 1, false);
 }
-void im_meter(ui *u, float x, float y, float w, float h, double level) {
+void im_meter(ui *u, im_pos pos, float w, float h, double level) {
     bool now;
-    ui_w *n = get(u, W_METER, x, y, w, h, NULL, NULL, &now);
+    ui_w *n = get(u, W_METER, pos, w, h, NULL, NULL, &now);
     sync(u, n, &level, 0, 1, false);
 }
-bool im_textbox(ui *u, float x, float y, float w, char *buf, size_t cap, const char *hint) {
+bool im_textbox(ui *u, im_pos pos, float w, char *buf, size_t cap, const char *hint) {
     bool now;
-    ui_w *n = get(u, W_TEXT, x, y, w, rows(u) + 4, buf, hint, &now);
+    ui_w *n = get(u, W_TEXT, pos, w, rows(u) + 4, buf, hint, &now);
     set_str(u, n->text, sizeof n->text, hint);
     size_t need = (size_t)n->len * 3 + 1; /* a UTF-16 unit takes at most three bytes */
     char *t = malloc(need);
@@ -598,18 +636,18 @@ bool im_textbox(ui *u, float x, float y, float w, char *buf, size_t cap, const c
     if (differ) ui_set_text(n, buf);
     return now;
 }
-bool im_custom(ui *u, float x, float y, float w, float h, ui_draw_fn draw, void *ud, double *at) {
+bool im_custom(ui *u, im_pos pos, float w, float h, ui_draw_fn draw, void *ud, double *at) {
     bool now;
-    ui_w *n = get(u, W_CUSTOM, x, y, w, h, at ? (void *)at : ud, NULL, &now);
+    ui_w *n = get(u, W_CUSTOM, pos, w, h, at ? (void *)at : ud, NULL, &now);
     n->draw = draw, n->clickable = at != NULL, n->canvas = false;
     SET(n->ud, ud);
     if (now && at) *at = n->val;
     return now;
 }
-bool im_canvas(ui *u, float x, float y, float w, float h, ui_draw_fn draw, void *ud, im_mouse *out) {
+bool im_canvas(ui *u, im_pos pos, float w, float h, ui_draw_fn draw, void *ud, im_mouse *out) {
     const struct im *m = &u->im;
     bool now;
-    ui_w *n = get(u, W_CUSTOM, x, y, w, h, ud, "canvas", &now);
+    ui_w *n = get(u, W_CUSTOM, pos, w, h, ud, "canvas", &now);
     n->draw = draw, n->clickable = n->canvas = true;
     SET(n->ud, ud);
     now = m->kind == EV_MOUSE && m->what == n;
@@ -636,9 +674,9 @@ int im_column(ui *u) { return im_row(u) != UI_ROW_NONE ? u->im.did_col : -1; }
 void im_focus(ui *u, int bytes) { ui_focus(u->im.last, bytes); }
 void im_focus_none(ui *u) { ui_focus_none(u); }
 void im_cursor(ui *u, int cursor) { u->im.last->cursor = cursor; }
-bool im_list(ui *u, float x, float y, float w, float h, const ui_column *cols, int ncols, int count, ui_cell_fn cell, void *ud, int *at) {
+bool im_list(ui *u, im_pos pos, float w, float h, const ui_column *cols, int ncols, int count, ui_cell_fn cell, void *ud, int *at) {
     bool now;
-    ui_w *n = get(u, W_LIST, x, y, w, h, at, NULL, &now);
+    ui_w *n = get(u, W_LIST, pos, w, h, at, NULL, &now);
     n->cols = cols, n->ncols = ncols, n->cell = cell, n->ud = ud, n->swatch = NULL, n->sortable = false;
     n->draw_cell = NULL, n->multi = NULL, n->own_h = false, n->was = n->scroll, n->was_to = n->scroll_to, n->pivot_was = n->pivot;
     if (count < n->rows) n->rows = count, ui_list_limit(n), u->dirty = true;
@@ -649,10 +687,10 @@ bool im_list(ui *u, float x, float y, float w, float h, const ui_column *cols, i
     else if (n->val != limit(*at, 0, n->hi)) ui_set_value(n, *at), n->pivot = (int)n->val;
     return now;
 }
-bool im_tree(ui *u, float x, float y, float w, float h, const ui_node *nodes, int count, int *node) {
+bool im_tree(ui *u, im_pos pos, float w, float h, const ui_node *nodes, int count, int *node) {
     static const ui_column one = {NULL, 0, false};
     bool now;
-    ui_w *n = get(u, W_LIST, x, y, w, h, node, NULL, &now);
+    ui_w *n = get(u, W_LIST, pos, w, h, node, NULL, &now);
     n->cols = &one, n->ncols = 1;
     if (n->nodes != nodes || n->nnodes != count) ui_tree_nodes(n, nodes, count);
     if (now) *node = ui_tree_node(n);
@@ -761,6 +799,10 @@ bool im_tick(ui *u, const char *text, bool on) {
     menu_item *i = item(u, MI_ITEM, text, NULL);
     if (i) i->box = true, i->on = on; /* a menu is only drawn after the frame that changed it */
     return picked(u, i);
+}
+void im_tick_panel(ui *u, const char *id, const char *text) {
+    bool open = im_is_open(u, id);
+    if (im_tick(u, text, open)) im_open(u, id, !open);
 }
 void im_submenu(ui *u, const char *text, const char *icon) {
     u->im.in = 0;

@@ -77,7 +77,7 @@ static int dead_links(const char *page, const char *dir) {
 }
 
 CTEST_SUITE("docs") {
-    char *widgets = slurp("docs/widgets.md"), *tutorial = slurp("docs/tutorial.md"), *im = slurp("src/im.h");
+    char *widgets = slurp("docs/widgets.md"), *tutorial = slurp("docs/tutorial.md"), *slow = slurp("docs/slow_work.md"), *im = slurp("src/im.h");
     CTEST("the code in widgets.md is compiled") {
         char *c = slurp("docs/widgets.c");
         CHECK(widgets && c);
@@ -95,7 +95,7 @@ CTEST_SUITE("docs") {
     CTEST("the code in tutorial.md is compiled") {
         size_t cap = 1 << 17;
         char *all = calloc(1, cap);
-        for (int i = 1; i <= 6 && all; i++) {
+        for (int i = 1; i <= 5 && all; i++) {
             char name[64];
             snprintf(name, sizeof name, "docs/tutorial/step%d.c", i);
             char *c = slurp(name);
@@ -109,7 +109,16 @@ CTEST_SUITE("docs") {
         CHECK(tutorial && all);
         if (!tutorial || !all) return;
         CHECK_EQ_INT(missing_code(tutorial, all, &n), 0);
-        CHECK(n >= 12);
+        CHECK(n >= 10);
+        free(all);
+    }
+    CTEST("the code in slow_work.md is compiled") {
+        char *c = slurp("docs/tutorial/slow_work.c");
+        CHECK(slow && c);
+        if (!slow || !c) return;
+        int n = 0;
+        CHECK_EQ_INT(missing_code(slow, flat(c, strlen(c)), &n), 0);
+        CHECK(n >= 4);
     }
     CTEST("every function in im.h is explained") {
         CHECK(im && widgets);
@@ -131,9 +140,9 @@ CTEST_SUITE("docs") {
     }
     CTEST("links and pictures exist") {
         char *readme = slurp("README.md"), *design = slurp("DESIGN.md");
-        CHECK(readme && design && widgets && tutorial);
-        if (!readme || !design || !widgets || !tutorial) return;
-        CHECK_EQ_INT(dead_links(readme, "") + dead_links(design, "") + dead_links(widgets, "docs/") + dead_links(tutorial, "docs/"), 0);
+        CHECK(readme && design && widgets && tutorial && slow);
+        if (!readme || !design || !widgets || !tutorial || !slow) return;
+        CHECK_EQ_INT(dead_links(readme, "") + dead_links(design, "") + dead_links(widgets, "docs/") + dead_links(tutorial, "docs/") + dead_links(slow, "docs/"), 0);
         CHECK_EQ_INT(dead_links("[x](no_such_file.c)", ""), 1);
     }
 }

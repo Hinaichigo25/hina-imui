@@ -2,6 +2,32 @@
 
 The middle number goes up when an app may have to change its code, the last one when it does not.
 
+## 0.5.0
+
+Less to write, and about 40% less time for drawing a frame.
+
+**Change in your app:**
+
+- The frame function has no `seconds` any more: `static void frame(ui *u, void *data)`. Where you used it, call `im_seconds(u)`.
+- Exact places are one value now: `im_icon_button(u, 8, 6, ...)` becomes `im_icon_button(u, im_at(8, 6), ...)`. `IM_BELOW` and
+  `IM_RIGHT` stay as they are. A function of your own that takes `float x, float y` and gets one of them takes `im_pos at`.
+- `first ? IM_BELOW : IM_RIGHT` works now.
+
+**New:**
+
+- `im_run`: the whole start of an app in one call. The steps it does are still there for apps that need them.
+- `im_area`: a plain part of the window, such as a toolbar or side bar.
+- `ui_use_theme(u, "tan")`: changes the theme by its name.
+- `im_tick_panel`: a menu item that opens and closes a panel.
+- A `dice` icon.
+- `hina_imui_files(myapp ui)` works before the folder exists.
+- Texts that were drawn before are kept ready, instead of prepared again for every frame.
+- An app where nothing happens sleeps completely. Before, it woke up 20 times a second to look around.
+- Fixed: without its font files an app opened in some other font. Now `ui_create` returns `NULL`, as it was meant to, and
+  `im_run` says which folder is missing.
+- `im_again_in` keeps the right time for waits of any length.
+- The [tutorial](docs/tutorial.md) is shorter, and [slow work](docs/slow_work.md) has a page of its own.
+
 ## 0.4.0
 
 - Pictures from memory, of any size, with zoom, turns, flips and transparency: `ui_draw_picture`, `ui_opacity`.

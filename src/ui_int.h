@@ -107,6 +107,7 @@ struct ui_panel {
 typedef struct icon_shape { ID2D1PathGeometry *g, *inner, *outer; bool fill, stroke, fill_cur, stroke_cur; ui_rgb fc, sc; float sw; } icon_shape;
 typedef struct icon { char name[32]; icon_shape sh[24]; int n; float vb[4], line; } icon;
 #define PATH_CAP (MAX_PATH * 4) /* UTF-8 bytes */
+typedef struct kept_text kept_text; /* ui_draw.c */
 typedef struct watched { char path[PATH_CAP]; FILETIME t; } watched;
 bool ui_wide(const char *utf8, WCHAR *out, int cap); /* false when it does not fit */
 bool ui_file_time(const char *path, FILETIME *t);
@@ -116,8 +117,9 @@ enum { MOUSE_DOWN, MOUSE_UP, MOUSE_DRAG, MOUSE_DOUBLE, MOUSE_MIDDLE, MOUSE_WHEEL
 #define LATER_MAX 8
 typedef struct im_job im_job;
 struct im {                    /* im.c */
-    void (*fn)(ui *u, double seconds, void *app);
+    void (*fn)(ui *u, void *app);
     void *app;
+    double seconds;            /* im_seconds, in this frame */
     double time;               /* time no frame has had yet, while something moves or waits */
     double due;                /* how much of it im_again_in asked for, 0 for nothing */
     int did, did_col, did_mods; /* to a list's row: UI_ROW_, in which column or -1, with which keys held */
@@ -216,6 +218,7 @@ struct ui {
     int pop_hot, pop_drag;
     bool animate;              /* im_again was called in the last frame */
     double hover_t, blink_t, watch_t, repeat_t;
+    double look_t;             /* something changed next to a watched file: keep looking for this long */
     char tip[2048];
     const ui_w *tip_w;         /* the widget it belongs to */
     bool tip_on, caret_on;
@@ -231,6 +234,10 @@ struct ui {
     IDWriteTextFormat *fmt;
     IDWriteInlineObject *dots;
     float fmt_px;
+    kept_text *texts;               /* those drawn lately, see text_of */
+    size_t text_bytes;
+    unsigned text_clock;
+    float text_line;           /* the line height the wrapped ones were made for */
     ID2D1RenderTarget *rt;     /* borrowed while drawing */
     ID2D1SolidColorBrush *br;
     float alpha, faded;        /* faded: what full opacity is for this widget */
@@ -258,6 +265,7 @@ ui_rgb ui_outline_of(const ui *u, ui_rgb c, ui_rgb against); /* a lighter or dar
 void ui_pictures_drop(ui *u, const void *target); /* forgets what they have on this render target */
 void ui_pictures_free(ui *u);
 /* im.c */
+ui *im_ready(const char *title, float w, float h, void (*frame)(ui *u, void *app), void *app); /* im_run up to the window */
 bool ui_shortcut(ui *u, int vk, int mods);   /* offers a key to the app's im_key calls. True: taken */
 void ui_mouse_event(ui_w *w, int what, float x, float y);
 void ui_later_run(ui *u);
@@ -266,6 +274,8 @@ void ui_jobs_free(ui *u);
 void ui_frame_now(ui *u);                    /* runs the app's frame function, if it has one */
 void ui_event(ui *u, int kind, const void *what); /* the user changed this widget or picked this menu item */
 /* ui.c */
+double ui_next_tick(const ui *u);            /* seconds until ui_tick has something to do, below 0 when it has not */
+bool ui_list_moving(const ui *u);
 bool ui_copy(char *to, size_t cap, const char *s); /* as much as fits, cut between characters. True if that changed `to` */
 ui_w *ui_add(ui_panel *p, ui_w *after, int type, ui_rect r); /* after NULL: first */
 ui_panel *ui_panel_add(ui *u, const char *id, const char *title, float w, float h, int flags, ui_rgb accent);

@@ -9,15 +9,15 @@
 #define RELEASE(x) do { if (x) { IUnknown_Release((IUnknown *)(x)); (x) = NULL; } } while (0)
 
 /* ---- setup ---- */
-static void add_font(ui *u, IDWriteFontSetBuilder1 *sb, const char *dir, const char *file) {
+static bool add_font(ui *u, IDWriteFontSetBuilder1 *sb, const char *dir, const char *file) {
     WCHAR path[PATH_CAP];
     char p[PATH_CAP + 64];
     snprintf(p, sizeof p, "%s/%s", dir, file);
-    if (!ui_wide(p, path, PATH_CAP)) return;
+    if (!ui_wide(p, path, PATH_CAP)) return false;
     IDWriteFontFile *ff = NULL;
-    if (SUCCEEDED(IDWriteFactory5_CreateFontFileReference(u->dw, path, NULL, &ff)))
-        IDWriteFontSetBuilder1_AddFontFile(sb, ff);
+    bool ok = SUCCEEDED(IDWriteFactory5_CreateFontFileReference(u->dw, path, NULL, &ff)) && SUCCEEDED(IDWriteFontSetBuilder1_AddFontFile(sb, ff));
     RELEASE(ff);
+    return ok;
 }
 
 bool ui_gfx_init(ui *u, const char *font_dir) {
@@ -26,9 +26,9 @@ bool ui_gfx_init(ui *u, const char *font_dir) {
     IDWriteFontSetBuilder1 *sb = NULL;
     IDWriteFontSet *set = NULL;
     if (SUCCEEDED(IDWriteFactory5_CreateFontSetBuilder(u->dw, &sb))) {
-        add_font(u, sb, font_dir, "VT323-Regular.ttf");
+        bool main = add_font(u, sb, font_dir, "VT323-Regular.ttf"); /* without it an empty set would still "work", in some other font */
         add_font(u, sb, font_dir, "BIZUDPGothic-Regular.ttf");
-        if (SUCCEEDED(IDWriteFontSetBuilder1_CreateFontSet(sb, &set)))
+        if (main && SUCCEEDED(IDWriteFontSetBuilder1_CreateFontSet(sb, &set)))
             IDWriteFactory5_CreateFontCollectionFromFontSet(u->dw, set, &u->fonts);
     }
     RELEASE(set);
@@ -50,6 +50,7 @@ bool ui_gfx_init(ui *u, const char *font_dir) {
     return true;
 }
 
+static void texts_free(ui *u);
 void ui_icons_free(ui *u) {
     for (int i = 0; i < u->nicons; i++) {
         for (int k = 0; k < u->icons[i]->n; k++) {
@@ -64,6 +65,8 @@ void ui_icons_free(ui *u) {
 }
 void ui_gfx_free(ui *u) {
     ui_icons_free(u);
+    texts_free(u);
+    free(u->texts);
     RELEASE(u->dots);
     RELEASE(u->fmt);
     RELEASE(u->fallback);
@@ -138,9 +141,34 @@ void ui_clip(ui *u, ui_rect r) {
 void ui_unclip(ui *u) { d2_PopAxisAlignedClip(u->rt); }
 
 /* ---- text ---- */
+/* Preparing a text for drawing takes longer than all other drawing together, and most texts are the same in the next frame. So
+ * they are kept: each in one of a few places that follow from what it says, where the one not used for longest makes room. */
+#define TEXTS 1024
+#define TEXT_PLACES 4
+#define TEXT_BYTES 400000 /* of all of them: starts over when there is more, so long texts that keep changing do not pile up */
+enum { T_WIDTH = UI_RIGHT + 1, T_WRAPPED }; /* kinds of text, after the three alignments */
+struct kept_text {
+    IDWriteTextLayout *l; /* NULL: an empty place */
+    char *s;
+    size_t n;
+    unsigned hash, used;
+    int kind;
+    float w;              /* device px */
+    DWRITE_TEXT_METRICS m;
+};
+static void text_drop(ui *u, kept_text *t) {
+    if (!t->l) return;
+    RELEASE(t->l);
+    free(t->s);
+    u->text_bytes -= t->n;
+}
+static void texts_free(ui *u) {
+    for (int i = 0; u->texts && i < TEXTS; i++) text_drop(u, &u->texts[i]);
+}
 static void text_format(ui *u) {
     float px = floorf(u->th.font_size * u->scale + 0.5f);
     if (u->fmt && u->fmt_px == px) return;
+    texts_free(u);
     RELEASE(u->dots);
     RELEASE(u->fmt);
     u->fmt_px = px;
@@ -166,59 +194,70 @@ static void draw_layout(ui *u, IDWriteTextLayout *l, float x, float y, ui_rgb c)
     ui_brush(u, c);
     d2_DrawTextLayout(u->rt, p, l, (ID2D1Brush *)u->br, D2D1_DRAW_TEXT_OPTIONS_NONE);
 }
-static int widen(const char *s, WCHAR *b, int cap) {
-    if (!MultiByteToWideChar(CP_UTF8, 0, s, -1, b, cap)) b[cap - 1] = 0; /* too long: keep what fitted */
-    return (int)wcslen(b);
-}
-void ui_text(ui *u, ui_rect r, const char *s, ui_rgb c, int align) {
-    WCHAR b[1024] = {0};
-    int n = widen(s, b, 1024);
-    if (!n || r.w <= 0) return;
-    float x = ui_px(u, r.x), w = ui_px(u, r.x + r.w) - x;
-    IDWriteTextLayout *l = ui_layout(u, b, n, w);
-    if (!l) return;
-    DWRITE_TRIMMING tr = {DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
-    IDWriteTextLayout_SetTrimming(l, &tr, u->dots);
-    if (align) IDWriteTextLayout_SetTextAlignment(l, align == UI_RIGHT ? DWRITE_TEXT_ALIGNMENT_TRAILING : DWRITE_TEXT_ALIGNMENT_CENTER);
-    draw_layout(u, l, x, ui_px(u, r.y) + (ui_px(u, r.y + r.h) - ui_px(u, r.y) - u->fmt_px) / 2, c);
-    RELEASE(l);
-}
-static IDWriteTextLayout *wrapped(ui *u, const char *s, float w) {
+static IDWriteTextLayout *text_layout(ui *u, int kind, const char *s, float w) {
     int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
     WCHAR *b = n > 0 ? malloc((size_t)n * sizeof *b) : NULL;
     if (!b) return NULL;
     MultiByteToWideChar(CP_UTF8, 0, s, -1, b, n);
-    IDWriteTextLayout *l = ui_layout(u, b, n - 1, ui_px(u, w));
+    IDWriteTextLayout *l = ui_layout(u, b, n - 1, w);
     free(b);
-    if (!l) return NULL;
-    float h = ui_px(u, u->th.row_height); /* as far apart as labels, with the text in the middle as in those */
-    IDWriteTextFormat_SetWordWrapping((IDWriteTextFormat *)l, DWRITE_WORD_WRAPPING_WRAP);
-    IDWriteTextFormat_SetLineSpacing((IDWriteTextFormat *)l, DWRITE_LINE_SPACING_METHOD_UNIFORM, h, floorf((h - u->fmt_px) / 2) + floorf(u->fmt_px * 0.85f));
+    if (!l || kind == T_WIDTH) return l;
+    if (kind == T_WRAPPED) { /* as far apart as labels, with the text in the middle as in those */
+        float h = ui_px(u, u->th.row_height);
+        IDWriteTextFormat_SetWordWrapping((IDWriteTextFormat *)l, DWRITE_WORD_WRAPPING_WRAP);
+        IDWriteTextFormat_SetLineSpacing((IDWriteTextFormat *)l, DWRITE_LINE_SPACING_METHOD_UNIFORM, h, floorf((h - u->fmt_px) / 2) + floorf(u->fmt_px * 0.85f));
+        return l;
+    }
+    DWRITE_TRIMMING tr = {DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+    IDWriteTextLayout_SetTrimming(l, &tr, u->dots);
+    if (kind != UI_LEFT) IDWriteTextLayout_SetTextAlignment(l, kind == UI_RIGHT ? DWRITE_TEXT_ALIGNMENT_TRAILING : DWRITE_TEXT_ALIGNMENT_CENTER);
     return l;
 }
+/* This text, ready to draw: kept from before, or made now. Good until the next call. NULL: nothing to draw. w: device px */
+static const kept_text *text_of(ui *u, int kind, const char *s, float w) {
+    size_t n = strlen(s);
+    if (!n || (w <= 0 && kind != T_WIDTH)) return NULL;
+    text_format(u);
+    float line = ui_px(u, u->th.row_height);
+    if (u->text_line != line) texts_free(u), u->text_line = line; /* wrapped text has it inside */
+    if (!u->texts && !(u->texts = calloc(TEXTS, sizeof *u->texts))) return NULL;
+    unsigned h = 2166136261u ^ (unsigned)kind;
+    for (size_t i = 0; i < n; i++) h = (h ^ (unsigned char)s[i]) * 16777619u;
+    kept_text *at = &u->texts[(h ^ h >> 15) % (TEXTS / TEXT_PLACES) * TEXT_PLACES], *old = at;
+    for (kept_text *t = at; t < at + TEXT_PLACES; t++) {
+        if (t->l && t->hash == h && t->kind == kind && t->w == w && t->n == n && !memcmp(t->s, s, n)) return t->used = ++u->text_clock, t;
+        if (!t->l || (old->l && u->text_clock - t->used > u->text_clock - old->used)) old = t;
+    }
+    if (u->text_bytes + n > TEXT_BYTES) texts_free(u);
+    text_drop(u, old);
+    IDWriteTextLayout *l = text_layout(u, kind, s, w);
+    char *copy = l ? malloc(n) : NULL;
+    if (!copy) {
+        RELEASE(l);
+        return NULL;
+    }
+    memcpy(copy, s, n);
+    *old = (kept_text){.l = l, .s = copy, .n = n, .hash = h, .used = ++u->text_clock, .kind = kind, .w = w};
+    if (kind > UI_RIGHT) IDWriteTextLayout_GetMetrics(l, &old->m);
+    u->text_bytes += n;
+    return old;
+}
+void ui_text(ui *u, ui_rect r, const char *s, ui_rgb c, int align) {
+    float x = ui_px(u, r.x);
+    const kept_text *t = text_of(u, align, s, ui_px(u, r.x + r.w) - x);
+    if (t) draw_layout(u, t->l, x, ui_px(u, r.y) + (ui_px(u, r.y + r.h) - ui_px(u, r.y) - u->fmt_px) / 2, c);
+}
 void ui_text_wrapped(ui *u, ui_rect r, const char *s, ui_rgb c) {
-    IDWriteTextLayout *l = *s && r.w > 0 ? wrapped(u, s, r.w) : NULL;
-    if (!l) return;
-    draw_layout(u, l, ui_px(u, r.x), ui_px(u, r.y), c);
-    RELEASE(l);
+    const kept_text *t = text_of(u, T_WRAPPED, s, ui_px(u, r.w));
+    if (t) draw_layout(u, t->l, ui_px(u, r.x), ui_px(u, r.y), c);
 }
 float ui_text_height(ui *u, const char *s, float w) {
-    IDWriteTextLayout *l = *s && w > 0 ? wrapped(u, s, w) : NULL;
-    if (!l) return u->th.row_height;
-    DWRITE_TEXT_METRICS m = {0};
-    IDWriteTextLayout_GetMetrics(l, &m);
-    RELEASE(l);
-    return (float)(m.lineCount ? m.lineCount : 1) * ui_px(u, u->th.row_height) / u->scale;
+    const kept_text *t = text_of(u, T_WRAPPED, s, ui_px(u, w));
+    return t ? (float)(t->m.lineCount ? t->m.lineCount : 1) * ui_px(u, u->th.row_height) / u->scale : u->th.row_height;
 }
 float ui_text_width(ui *u, const char *s) {
-    WCHAR b[1024] = {0};
-    int n = widen(s, b, 1024);
-    IDWriteTextLayout *l = ui_layout(u, b, n, 1e5f);
-    if (!l) return 0;
-    DWRITE_TEXT_METRICS m = {0};
-    IDWriteTextLayout_GetMetrics(l, &m);
-    RELEASE(l);
-    return m.widthIncludingTrailingWhitespace / u->scale;
+    const kept_text *t = text_of(u, T_WIDTH, s, 1e5f);
+    return t ? t->m.widthIncludingTrailingWhitespace / u->scale : 0;
 }
 
 /* ---- SVG icons: path, rect, circle and line, with fill, stroke and stroke-width ---- */

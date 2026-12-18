@@ -110,13 +110,13 @@ static void textbox(ui *u, app *a) {
     im_textbox(u, IM_BELOW, IM_FILL, a->search, sizeof a->search, "Search sounds");
 }
 static const char *const all_icons[] = {"open", "save", "search", "play", "pause", "stop", "record", "loop", "volume", "mute", "speed",
-                                        "pitch", "clock", "heart", "broken", "brush", "line", "fill", "palette", "undo", "trash"};
+                                        "pitch", "clock", "heart", "broken", "brush", "line", "fill", "palette", "undo", "trash", "dice"};
 static void icon_names(ui *u, app *a) {
     (void)a;
-    for (int i = 0; i < 21; i++) {
+    for (int i = 0; i < 22; i++) {
         float x = 12 + 78 * (float)(i % 3), y = 12 + 28 * (float)(i / 3);
-        im_icon(u, x, y, 18, all_icons[i]);
-        im_label(u, x + 22, y - 1, 54, UI_text, "%s", all_icons[i]);
+        im_icon(u, im_at(x, y), 18, all_icons[i]);
+        im_label(u, im_at(x + 22, y - 1), 54, UI_text, "%s", all_icons[i]);
     }
 }
 
@@ -223,10 +223,10 @@ static void lines(ui *u, app *a) {
     im_icon_button(u, IM_RIGHT, "search", "Search");
 }
 static void exact(ui *u, app *a) {
-    im_knob(u, 12, 12, 54, &a->bass, -12, 12, "Bass");
-    im_icon_button(u, 84, 12, "play", "Play");
+    im_knob(u, im_at(12, 12), 54, &a->bass, -12, 12, "Bass");
+    im_icon_button(u, im_at(84, 12), "play", "Play");
     im_stick(u, UI_GROW_X);
-    im_slider(u, 84, 50, 156, &a->volume, 0, 100, "Volume");
+    im_slider(u, im_at(84, 50), 156, &a->volume, 0, 100, "Volume");
 }
 static void disabled(ui *u, app *a) {
     im_disabled(u, a->plays == 0);
@@ -308,18 +308,16 @@ static void placed(ui *u, app *a) {
     ui_rect left = ui_body(u), right = left;
     left.w = 96, right.x += left.w, right.w -= left.w;
 
-    im_place(u, left);
-    if (im_panel(u, "tools", "", 0, 0, UI_NO_TITLE, 0)) {
+    if (im_area(u, "tools", left)) {
         if (im_icon_button(u, IM_BELOW, "play", "Play")) play(a);
     }
-    im_place(u, right);
-    if (im_panel(u, "sound", "", 0, 0, UI_NO_TITLE, 0)) {
+    if (im_area(u, "sound", right)) {
         im_label(u, IM_BELOW, IM_FILL, UI_text, "%s", a->name);
         im_progress(u, IM_BELOW, IM_FILL, a->done);
     }
 }
-static void slideshow(ui *u, app *a, double seconds) {
-    a->left -= seconds;
+static void slideshow(ui *u, app *a) {
+    a->left -= im_seconds(u);
     if (a->left <= 0) a->row++, a->left = 5;
     im_again_in(u, a->left);
 }
@@ -408,11 +406,11 @@ static const struct example {
 };
 typedef struct shot { const struct example *e; app a; ui_w *last; } shot;
 
-static void frame(ui *u, double seconds, void *data) {
+static void frame(ui *u, void *data) {
     shot *s = data;
     if (s->e->draw == menu || s->e->draw == submenu) { s->e->draw(u, &s->a); return; }
     if (s->e->draw == placed) { placed(u, &s->a); return; }
-    slideshow(u, &s->a, seconds);
+    slideshow(u, &s->a);
     if (!im_panel(u, s->e->name, s->e->title, 252, 0, 0, s->e->accent)) return;
     shortcuts(u, &s->a), files(u, &s->a);
     s->e->draw(u, &s->a);

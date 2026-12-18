@@ -250,47 +250,47 @@ static void draw_wave(ui *u, ui_rect r, void *ud) {
 /* ---- the windows ---- */
 static void toolbar(ui *u, demo *d) {
     if (!im_panel(u, "toolbar", "", 1368, 48, UI_NO_TITLE, 0)) return;
-    if (im_icon_button(u, 8, 8, "open", "Folders")) im_open(u, "folders", true);
-    if (im_icon_button(u, 46, 8, "save", "Save layout")) save_layout(d);
-    if (im_icon_button(u, 84, 8, "search", search_tip(d))) search(d);
-    if (im_icon_button(u, 122, 8, "play", "Play the selected sound")) play_selected(d);
-    if (im_icon_button(u, 160, 8, "stop", "Stop")) d->playing = false, d->play = 0;
-    if (im_icon_button(u, 198, 8, "palette", "Theme colors")) im_open(u, "theme", true);
+    if (im_icon_button(u, im_at(8, 8), "open", "Folders")) im_open(u, "folders", true);
+    if (im_icon_button(u, im_at(46, 8), "save", "Save layout")) save_layout(d);
+    if (im_icon_button(u, im_at(84, 8), "search", search_tip(d))) search(d);
+    if (im_icon_button(u, im_at(122, 8), "play", "Play the selected sound")) play_selected(d);
+    if (im_icon_button(u, im_at(160, 8), "stop", "Stop")) d->playing = false, d->play = 0;
+    if (im_icon_button(u, im_at(198, 8), "palette", "Theme colors")) im_open(u, "theme", true);
     im_stick(u, UI_GROW_X);
-    im_label(u, 252, 14, 1100, UI_text_dim, "%s", d->note);
+    im_label(u, im_at(252, 14), 1100, UI_text_dim, "%s", d->note);
 }
 static void buttons(ui *u, demo *d) {
     if (!im_panel(u, "buttons", "Buttons", 252, 108, UI_TITLE_BUTTONS, 0xff5a5a)) return;
     static const char *const keys[][2] = {{"play", "Play"}, {"stop", "Stop"}, {"record", "Record"}, {"search", "Search"}};
-    for (int i = 0; i < COUNT(keys); i++) im_icon_button(u, 10 + 38 * (float)i, 10, keys[i][0], keys[i][1]);
-    im_toggle(u, 162, 10, "loop", "Loop: stays pressed in", &d->pressed);
+    for (int i = 0; i < COUNT(keys); i++) im_icon_button(u, im_at(10 + 38 * (float)i, 10), keys[i][0], keys[i][1]);
+    im_toggle(u, im_at(162, 10), "loop", "Loop: stays pressed in", &d->pressed);
     im_disabled(u, true);
-    im_icon_button(u, 200, 10, "trash", "Delete (disabled)");
+    im_icon_button(u, im_at(200, 10), "trash", "Delete (disabled)");
     static const char *const draw[] = {"brush", "line", "fill"}, *const tips[] = {"Paint", "Line", "Fill"};
-    im_choice(u, 10, 50, draw, tips, 3, &d->tool);
-    im_icon_button(u, 124, 50, "undo", "Undo");
+    im_choice(u, im_at(10, 50), draw, tips, 3, &d->tool);
+    im_icon_button(u, im_at(124, 50), "undo", "Undo");
 }
 static void options(ui *u, demo *d) {
     if (!im_panel(u, "options", "Options", 252, 156, UI_TITLE_BUTTONS, 0x4c83ff)) return;
-    im_checkbox(u, 10, 8, 110, "Loop", &d->opt[0]);
-    im_checkbox(u, 126, 8, 116, "Waveform", &d->opt[1]);
-    im_checkbox(u, 10, 32, 110, "Autosave", &d->opt[2]);
+    im_checkbox(u, im_at(10, 8), 110, "Loop", &d->opt[0]);
+    im_checkbox(u, im_at(126, 8), 116, "Waveform", &d->opt[1]);
+    im_checkbox(u, im_at(10, 32), 110, "Autosave", &d->opt[2]);
     im_disabled(u, true);
-    im_checkbox(u, 126, 32, 116, "Disabled", &d->opt[3]);
+    im_checkbox(u, im_at(126, 32), 116, "Disabled", &d->opt[3]);
     static const char *const models[] = {"Small model", "Medium model", "Large model"};
-    im_label(u, 10, 66, 88, UI_text_key, "Model");
+    im_label(u, im_at(10, 66), 88, UI_text_key, "Model");
     im_stick(u, UI_GROW_X);
-    im_dropdown(u, 100, 64, 142, models, 3, &d->model);
-    im_label(u, 10, 98, 88, UI_text_key, "Max results");
-    im_number(u, 100, 96, 80, &d->max_results, 1, 500, 1);
+    im_dropdown(u, im_at(100, 64), 142, models, 3, &d->model);
+    im_label(u, im_at(10, 98), 88, UI_text_key, "Max results");
+    im_number(u, im_at(100, 96), 80, &d->max_results, 1, 500, 1);
 }
 static void text(ui *u, demo *d) {
     if (!im_panel(u, "text", "Text", 252, 120, UI_TITLE_BUTTONS, 0x96cbfe)) return;
     im_stick(u, UI_GROW_X);
-    if (im_textbox(u, 10, 10, 230, d->find, sizeof d->find, "Search sounds")) refill(d);
+    if (im_textbox(u, im_at(10, 10), 230, d->find, sizeof d->find, "Search sounds")) refill(d);
     im_stick(u, UI_GROW_X);
-    im_label(u, 10, 42, 230, UI_text_dim, "%s%s", *d->find ? "Showing names with: " : "Type here, Japanese too", d->find);
-    im_label(u, 10, 68, 230, UI_text, "\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\xe3\x81\xae\xe3\x83\x86\xe3\x82\xad\xe3\x82\xb9\xe3\x83\x88 and English");
+    im_label(u, im_at(10, 42), 230, UI_text_dim, "%s%s", *d->find ? "Showing names with: " : "Type here, Japanese too", d->find);
+    im_label(u, im_at(10, 68), 230, UI_text, "\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\xe3\x81\xae\xe3\x83\x86\xe3\x82\xad\xe3\x82\xb9\xe3\x83\x88 and English");
 }
 static void levels(ui *u, demo *d) {
     if (!im_panel(u, "levels", "Levels", 252, 132, UI_TITLE_BUTTONS, 0xfbde2d)) return;
@@ -298,20 +298,20 @@ static void levels(ui *u, demo *d) {
         {"volume", "Volume", &d->volume, 0, 100}, {"speed", "Speed", &d->speed, 0.25, 2}, {"pitch", "Pitch", &d->pitch, -12, 12}};
     for (int i = 0; i < 3; i++) {
         float y = 8 + 34 * (float)i;
-        im_icon(u, 10, y, 24, level[i].icon);
+        im_icon(u, im_at(10, y), 24, level[i].icon);
         im_stick(u, UI_GROW_X);
-        im_slider(u, 42, y + 1, 150, level[i].v, level[i].lo, level[i].hi, level[i].tip);
+        im_slider(u, im_at(42, y + 1), 150, level[i].v, level[i].lo, level[i].hi, level[i].tip);
         im_stick(u, UI_STICK_RIGHT);
-        if (i == 0) im_label(u, 200, y + 2, 46, UI_text, "%.0f", d->volume);
-        if (i == 1) im_label(u, 200, y + 2, 46, UI_text, "%.2fx", d->speed);
-        if (i == 2) im_label(u, 200, y + 2, 46, UI_text, "%+.0f", d->pitch);
+        if (i == 0) im_label(u, im_at(200, y + 2), 46, UI_text, "%.0f", d->volume);
+        if (i == 1) im_label(u, im_at(200, y + 2), 46, UI_text, "%.2fx", d->speed);
+        if (i == 2) im_label(u, im_at(200, y + 2), 46, UI_text, "%+.0f", d->pitch);
     }
 }
 static void results(ui *u, demo *d) {
     if (!im_panel(u, "results", "Results", 468, 336, UI_TITLE_BUTTONS, 0x61ce3c)) return;
     static const ui_column cols[] = {{"Name", 0, false}, {"Length", 70, true}, {"Score", 70, true}};
     im_stick(u, UI_GROW_X | UI_GROW_Y);
-    if (im_list(u, 8, 33, 452, 277, cols, 3, d->nshown, result_cell, d, &d->row)) {
+    if (im_list(u, im_at(8, 33), 452, 277, cols, 3, d->nshown, result_cell, d, &d->row)) {
         char name[96];
         name_of(selected(d), name, sizeof name);
         snprintf(d->note, sizeof d->note, "Selected: %s", name);
@@ -325,23 +325,23 @@ static void results(ui *u, demo *d) {
     if (im_item(u, "Clear rating", "undo")) rate(d, 0);
     static const char *const icons[] = {"search", "heart", "clock"}, *const names[] = {"Results", "Favorites", "History"};
     im_stick(u, UI_GROW_X);
-    if (im_tabs(u, 8, 8, 452, icons, names, 3, &d->tab)) refill(d);
+    if (im_tabs(u, im_at(8, 8), 452, icons, names, 3, &d->tab)) refill(d);
 }
 static void player(ui *u, demo *d) {
     if (!im_panel(u, "player", "Player", 468, 84, UI_TITLE_BUTTONS, 0xff1493)) return;
-    if (im_icon_button(u, 10, 16, d->playing ? "pause" : "play", "Play or pause")) d->playing = !d->playing;
-    im_toggle(u, 48, 16, "loop", "Loop", &d->loop);
+    if (im_icon_button(u, im_at(10, 16), d->playing ? "pause" : "play", "Play or pause")) d->playing = !d->playing;
+    im_toggle(u, im_at(48, 16), "loop", "Loop", &d->loop);
     im_stick(u, UI_GROW_X);
-    im_custom(u, 92, 8, 318, 50, draw_wave, d, &d->play);
+    im_custom(u, im_at(92, 8), 318, 50, draw_wave, d, &d->play);
     int now = (int)(d->play * seconds_of(d->current));
     im_stick(u, UI_STICK_RIGHT);
-    im_label(u, 420, 22, 40, UI_text_dim, "%d:%02d", now / 60, now % 60);
+    im_label(u, im_at(420, 22), 40, UI_text_dim, "%d:%02d", now / 60, now % 60);
 }
 static void tags(ui *u, demo *d) {
     if (!im_panel(u, "tags", "Tags (static title)", 468, 120, 0, 0x61ce3c)) return;
     static const char *const names[] = {"bell", "metal", "station", "short", "loud", "indoors", "\xe9\x9b\xbb\xe8\xbb\x8a", "two rings", "music", "voice"};
     im_stick(u, UI_GROW_X);
-    im_tags(u, 10, 12, 448, names, COUNT(names), &d->tag);
+    im_tags(u, im_at(10, 12), 448, names, COUNT(names), &d->tag);
 }
 
 static void color_cell(int row, int col, char *b, size_t cap, void *theme) {
@@ -359,7 +359,7 @@ static void theme_colors(ui *u, demo *d) {
     ui_theme *t = ui_get_theme(u);
     double *h = d->hsl;
     im_stick(u, UI_GROW_X | UI_GROW_Y);
-    bool other = im_list(u, 8, 8, 308, 176, cols, 2, UI_COLOR_COUNT, color_cell, t, &d->color);
+    bool other = im_list(u, im_at(8, 8), 308, 176, cols, 2, UI_COLOR_COUNT, color_cell, t, &d->color);
     im_swatches(u, color_swatch);
     ui_rgb *c = &t->c[d->color];
     if (other || *c != d->edited || !*d->hex) { /* another color, or its value came from the file or the hex box */
@@ -376,21 +376,21 @@ static void theme_colors(ui *u, demo *d) {
         char tip[32];
         snprintf(tip, sizeof tip, "%s %.0f", part[i].name, h[i]);
         im_stick(u, UI_STICK_BOTTOM | UI_GROW_X);
-        if (im_color_slider(u, 10, 190 + 26 * (float)i, 304, &h[i], 0, part[i].top, tip, part[i].track, part[i].n))
+        if (im_color_slider(u, im_at(10, 190 + 26 * (float)i), 304, &h[i], 0, part[i].top, tip, part[i].track, part[i].n))
             snprintf(d->hex, sizeof d->hex, "#%06x", (unsigned)(*c = d->edited = rgb(h[0], h[1], h[2])));
     }
     im_stick(u, UI_STICK_BOTTOM);
-    if (im_textbox(u, 10, 277, 84, d->hex, sizeof d->hex, "#rrggbb")) ui_parse_hex(d->hex, c); /* does nothing while half typed */
+    if (im_textbox(u, im_at(10, 277), 84, d->hex, sizeof d->hex, "#rrggbb")) ui_parse_hex(d->hex, c); /* does nothing while half typed */
     im_stick(u, UI_STICK_BOTTOM | UI_STICK_RIGHT);
-    if (im_icon_button(u, 244, 273, "save", "Save theme")) save_theme(d);
+    if (im_icon_button(u, im_at(244, 273), "save", "Save theme")) save_theme(d);
     im_stick(u, UI_STICK_BOTTOM | UI_STICK_RIGHT);
-    if (im_icon_button(u, 282, 273, "undo", "Back to the saved theme"))
+    if (im_icon_button(u, im_at(282, 273), "undo", "Back to the saved theme"))
         ui_use_theme_file(u, files(theme_files[d->theme])), say(d, "Back to the saved theme.");
 }
 static void map(ui *u, demo *d) {
     if (!im_panel(u, "map", "Map", 324, 228, UI_TITLE_BUTTONS, 0xff6b8b)) return;
     im_stick(u, UI_GROW_X | UI_GROW_Y);
-    im_custom(u, 8, 8, 308, 194, draw_map, d, NULL);
+    im_custom(u, im_at(8, 8), 308, 194, draw_map, d, NULL);
 }
 static const ui_node folders[] = {{"Sounds", 0, "open"}, {"Stations", 1, "open"}, {"Tokyo", 2, "open"}, {"Osaka", 2, "open"}, {"Kyoto", 2, "open"},
                                   {"Bells", 1, "open"}, {"Temple", 2, "open"}, {"Bicycle", 2, "open"}, {"Street", 1, "open"},
@@ -398,38 +398,38 @@ static const ui_node folders[] = {{"Sounds", 0, "open"}, {"Stations", 1, "open"}
 static void folder_tree(ui *u, demo *d) {
     if (!im_panel(u, "folders", "Folders", 252, 216, UI_TITLE_BUTTONS, 0xfbde2d)) return;
     im_stick(u, UI_GROW_X | UI_GROW_Y);
-    if (im_tree(u, 8, 8, 236, 182, folders, COUNT(folders), &d->folder))
+    if (im_tree(u, im_at(8, 8), 236, 182, folders, COUNT(folders), &d->folder))
         snprintf(d->note, sizeof d->note, "Folder: %s", folders[d->folder].name);
 }
 static void mixer(ui *u, demo *d) {
     if (!im_panel(u, "mixer", "Mixer", 252, 156, UI_TITLE_BUTTONS, 0x4c83ff)) return;
     static const char *const eq[] = {"Bass", "Middle", "Treble"};
     for (int i = 0; i < 3; i++) {
-        im_knob(u, 10 + 62 * (float)i, 8, 54, &d->eq[i], -12, 12, eq[i]);
-        im_label(u, 14 + 62 * (float)i, 64, 54, UI_text_dim, "%s", eq[i]);
+        im_knob(u, im_at(10 + 62 * (float)i, 8), 54, &d->eq[i], -12, 12, eq[i]);
+        im_label(u, im_at(14 + 62 * (float)i, 64), 54, UI_text_dim, "%s", eq[i]);
     }
-    im_toggle(u, 10, 94, "mute", "Mute", &d->mute);
-    im_toggle(u, 48, 94, "record", "Record", &d->record);
+    im_toggle(u, im_at(10, 94), "mute", "Mute", &d->mute);
+    im_toggle(u, im_at(48, 94), "record", "Record", &d->record);
     double a = d->playing && !d->mute ? (double)loudness((float)d->play) * d->volume / 100 : 0;
     for (int i = 0; i < 2; i++) {
         im_stick(u, UI_STICK_RIGHT | UI_GROW_Y);
-        im_meter(u, 204 + 20 * (float)i, 10, 16, 116, i ? a * (0.85 + 0.15 * sin(d->play * 60)) : a);
+        im_meter(u, im_at(204 + 20 * (float)i, 10), 16, 116, i ? a * (0.85 + 0.15 * sin(d->play * 60)) : a);
     }
 }
 static void filter(ui *u, demo *d) {
     if (!im_panel(u, "filter", "Filter and rating", 252, 168, UI_TITLE_BUTTONS, 0xff8a00)) return;
     int a = (int)d->shortest, b = (int)d->longest, id = selected(d), stars = id < 0 ? 0 : rated[id];
-    im_icon(u, 10, 6, 24, "clock");
-    im_label(u, 42, 8, 200, UI_text, "%d:%02d to %d:%02d", a / 60, a % 60, b / 60, b % 60);
+    im_icon(u, im_at(10, 6), 24, "clock");
+    im_label(u, im_at(42, 8), 200, UI_text, "%d:%02d to %d:%02d", a / 60, a % 60, b / 60, b % 60);
     im_stick(u, UI_GROW_X);
-    if (im_range(u, 10, 32, 232, &d->shortest, &d->longest, 0, 240, "Only sounds this long")) refill(d);
+    if (im_range(u, im_at(10, 32), 232, &d->shortest, &d->longest, 0, 240, "Only sounds this long")) refill(d);
     im_disabled(u, id < 0);
-    if (im_rating(u, 10, 62, &stars)) rate(d, stars);
-    if (im_icon_button(u, 10, 102, "search", search_tip(d))) search(d);
+    if (im_rating(u, im_at(10, 62), &stars)) rate(d, stars);
+    if (im_icon_button(u, im_at(10, 102), "search", search_tip(d))) search(d);
     im_stick(u, UI_GROW_X);
-    im_progress(u, 50, 110, 146, d->searched);
+    im_progress(u, im_at(50, 110), 146, d->searched);
     im_stick(u, UI_STICK_RIGHT);
-    im_label(u, 202, 108, 44, UI_text_dim, "%.0f%%", d->searched * 100);
+    im_label(u, im_at(202, 108), 44, UI_text_dim, "%.0f%%", d->searched * 100);
 }
 static void menus(ui *u, demo *d) {
     ui_theme *t = ui_get_theme(u);
@@ -456,9 +456,9 @@ static void menus(ui *u, demo *d) {
     im_menu(u, "Help");
     if (im_item(u, "About", NULL)) say(d, "hina-imui: an immediate-mode UI in C17 and Direct2D.");
 }
-static void frame(ui *u, double seconds, void *app) {
+static void frame(ui *u, void *app) {
     demo *d = app;
-    run(d, seconds), searching(d);
+    run(d, im_seconds(u)), searching(d);
     toolbar(u, d), buttons(u, d), options(u, d), text(u, d), levels(u, d), results(u, d), player(u, d), tags(u, d);
     theme_colors(u, d), map(u, d), folder_tree(u, d), mixer(u, d), filter(u, d);
     menus(u, d);

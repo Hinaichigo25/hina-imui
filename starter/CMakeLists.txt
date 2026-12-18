@@ -6,7 +6,7 @@ project(myapp LANGUAGES C)
 include(FetchContent)
 FetchContent_Declare(hina_imui
     GIT_REPOSITORY https://github.com/Hinaichigo25/hina-imui.git
-    GIT_TAG v0.4.0) # the version this app uses: change it to update
+    GIT_TAG v0.5.0) # the version this app uses: change it to update
 FetchContent_MakeAvailable(hina_imui)
 
 add_executable(myapp WIN32 main.c)
@@ -14,4 +14,4 @@ target_link_libraries(myapp PRIVATE hina::imui)
 if(MSVC)
     target_link_options(myapp PRIVATE /ENTRY:mainCRTStartup) # a window app that starts at main, not WinMain
 endif()
-hina_imui_files(myapp ui) # our own window size, plus the library's fonts, icons and themes
+hina_imui_files(myapp ui) # the library's fonts, icons and themes, plus your own from a folder "ui" here if you make one

@@ -74,8 +74,8 @@ Windows-only anyway and it would add a DLL.
 An app writes its UI as one function, with its own variables holding every value:
 
 ```c
-if (im_range(u, 10, 32, 232, &d->shortest, &d->longest, 0, 240, "Only sounds this long")) refill(d);
-im_label(u, 42, 8, 200, UI_text, "%.0f to %.0f seconds", d->shortest, d->longest);
+if (im_range(u, im_at(10, 32), 232, &d->shortest, &d->longest, 0, 240, "Only sounds this long")) refill(d);
+im_label(u, im_at(42, 8), 200, UI_text, "%.0f to %.0f seconds", d->shortest, d->longest);
 ```
 
 - It looks like a UI that redraws all the time, but a frame runs only when something happens, so an idle app uses no CPU.
@@ -106,7 +106,7 @@ Widgets so far:
 
 [tests/t_imui.c](tests/t_imui.c) covers input, text editing, files and drawing without a window.
 [tests/t_docs.c](tests/t_docs.c) checks that the code in [docs](docs) is real: every example there is compiled from
-`docs/widgets.c` or `docs/tutorial/step*.c`, and every function in `im.h` has to be on one of the two pages. After changing
+`docs/widgets.c` or `docs/tutorial/*.c`, and every function in `im.h` has to be in `docs/widgets.md`. After changing
 the look or an example, `build.bat docs` draws the pictures again.
 
 Pictures and speed of the demo:

@@ -22,7 +22,7 @@ All of it goes inside a panel, in the function that is your whole UI. `a` points
 ```c
 typedef struct app { double volume; bool loop; } app;
 
-static void frame(ui *u, double seconds, void *data) {
+static void frame(ui *u, void *data) {
     app *a = data;
     if (!im_panel(u, "sound", "Sound", 252, 0, UI_TITLE_BUTTONS, 0xff5a5a)) return;
     /* widgets */
@@ -248,7 +248,7 @@ A `char` array, as UTF-8. The last text is a hint, shown while it is empty. One 
 im_icon(u, IM_BELOW, 24, "volume");
 ```
 
-The number is the size. These are the icons that come with the library. To add one, put an SVG file in your app's own `ui/icons` folder and use its file name: the [tutorial](tutorial.md#2-a-button) does it.
+The number is the size. These are the icons that come with the library. To add one, put an SVG file in your app's own `ui/icons` folder and use its file name. [Changing the look](../DESIGN.md#changing-the-look) says which parts of SVG work.
 
 ## Lists
 
@@ -377,7 +377,7 @@ im_menu_line(u);
 im_menu_slider(u, "Stars", &ui_get_theme(u)->brightness, 0, 100);
 ```
 
-Not in a panel. An app needs a title from `ui_set_title` for its menu bar. `im_item` is true when picked. `im_tick` too, but you change the value yourself. `im_menu_slider` uses a `float`.
+Not in a panel. An app needs a title from `ui_set_title` for its menu bar. `im_item` is true when picked. `im_tick` too, but you change the value yourself. `im_menu_slider` uses a `float`. `im_tick_panel(u, "sound", "Sound")` is a tick that opens and closes the panel with that id.
 
 ### Submenu, gray items, shortcuts
 
@@ -438,10 +438,10 @@ im_icon_button(u, IM_RIGHT, "search", "Search");
 <img src="widgets/exact-dark.png" width="276" alt="exact, dark theme"> <img src="widgets/exact-tan.png" width="276" alt="exact, tan theme">
 
 ```c
-im_knob(u, 12, 12, 54, &a->bass, -12, 12, "Bass");
-im_icon_button(u, 84, 12, "play", "Play");
+im_knob(u, im_at(12, 12), 54, &a->bass, -12, 12, "Bass");
+im_icon_button(u, im_at(84, 12), "play", "Play");
 im_stick(u, UI_GROW_X);
-im_slider(u, 84, 50, 156, &a->volume, 0, 100, "Volume");
+im_slider(u, im_at(84, 50), 156, &a->volume, 0, 100, "Volume");
 ```
 
 Two numbers instead: from the panel's left edge, and from below its title. `im_stick` says what the next widget does when the panel is resized: `UI_GROW_X`, `UI_GROW_Y`, `UI_STICK_RIGHT` and `UI_STICK_BOTTOM`, joined with `|`.
@@ -476,15 +476,18 @@ Put your app's shortcuts before the first panel, and the dialog's own ones insid
 ui_rect left = ui_body(u), right = left;
 left.w = 96, right.x += left.w, right.w -= left.w;
 
-im_place(u, left);
-if (im_panel(u, "tools", "", 0, 0, UI_NO_TITLE, 0)) {
+if (im_area(u, "tools", left)) {
     if (im_icon_button(u, IM_BELOW, "play", "Play")) play(a);
 }
-im_place(u, right);
-if (im_panel(u, "sound", "", 0, 0, UI_NO_TITLE, 0)) {
+if (im_area(u, "sound", right)) {
+    im_label(u, IM_BELOW, IM_FILL, UI_text, "%s", a->name);
+    im_progress(u, IM_BELOW, IM_FILL, a->done);
+}
 ```
 
-For toolbars and side bars. `ui_body` is the room inside the window, without the title bar and menus. Call `im_place` before `im_panel`, in every frame. The user cannot move such a panel, and the layout file leaves it out.
+`im_area` is a plain part of the window, for toolbars and side bars. `ui_body` is the room there is, without the title bar and menus. The user cannot move it, and the layout file leaves it out.
+
+For a panel with a title at an exact place, call `im_place(u, where)` before `im_panel`, in every frame.
 
 ## More
 
@@ -599,12 +602,12 @@ An open menu gets keys first. A text box keeps the keys it needs for typing, and
 ### Waiting
 
 ```c
-a->left -= seconds;
+a->left -= im_seconds(u);
 if (a->left <= 0) a->row++, a->left = 5;
 im_again_in(u, a->left);
 ```
 
-Runs the frame function again after this many seconds, and sleeps until then: for a slideshow, or a note that goes away. With several calls, the shortest counts. `seconds` is the second parameter of your frame function: the time that passed. For smooth motion, call `im_again` instead.
+Runs the frame function again after this many seconds, and sleeps until then: for a slideshow, or a note that goes away. With several calls, the shortest counts. `im_seconds` is the time that passed. For smooth motion, call `im_again` instead.
 
 ### Dropped files
 
@@ -653,9 +656,11 @@ Its icon is the first one in your exe's resources.
 | --- | --- |
 | `im_panel` | Starts a panel: its id, title, width, height, `UI_TITLE_BUTTONS`, `UI_NO_TITLE` or 0, and the color of its square. False while it is closed or collapsed: skip its widgets |
 | `im_is_open`, `im_open` | Whether a panel is open; opens or closes it |
-| `im_start` | Says which function is your UI, once, before `ui_run` |
+| `im_run` | The whole program: the window's title, width and height, your frame function and your data |
+| `im_start` | For an app that does the steps of `im_run` itself: says which function is your UI, before `ui_run` |
+| `ui_use_theme` | Changes the theme: "dark", "tan" or the name of your own file in `ui/themes` |
 | `im_again` | Something is moving: run another frame soon |
-| `im_job_start`, `im_job_done`, `im_job_progress`, `im_job_stop`, `im_job_stopping`, `im_job_report` | Slow work on another thread: [step 6](tutorial.md#6-slow-work) of the tutorial |
+| `im_job_start`, `im_job_done`, `im_job_progress`, `im_job_stop`, `im_job_stopping`, `im_job_report` | Slow work on another thread: [slow work](slow_work.md) |
 | `im_wake` | From a thread of your own: run a frame soon |
 | `im_mouse_at`, `im_follow_mouse` | Where the mouse is in the window; runs the frame function whenever it moves |
 | `im_menu_open` | Whether a menu or drop-down list is open |

@@ -211,23 +211,91 @@ static void show_cursor(const ui *u) {
 }
 
 /* Real time since the last tick, so a timer and a running animation never count the same moment twice. */
-static void tick_now(ui *u) {
-    static LARGE_INTEGER last;
-    LARGE_INTEGER f, now;
+static LARGE_INTEGER ticked;
+static double seconds_of(LARGE_INTEGER t) {
+    LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
-    QueryPerformanceCounter(&now);
-    double s = last.QuadPart ? (double)(now.QuadPart - last.QuadPart) / (double)f.QuadPart : 0;
-    last = now;
-    ui_tick(u, s < 0.1 ? s : 0.1);
+    return (double)t.QuadPart / (double)f.QuadPart;
+}
+static double since_tick(LARGE_INTEGER *now) {
+    QueryPerformanceCounter(now);
+    return ticked.QuadPart ? seconds_of((LARGE_INTEGER){.QuadPart = now->QuadPart - ticked.QuadPart}) : 0;
+}
+static void tick_now(ui *u) {
+    LARGE_INTEGER now;
+    double s = since_tick(&now);
+    ticked = now;
+    /* what moves should not jump after the app was busy, but what waits really waited that long */
+    ui_tick(u, s > 0.1 && (u->animate || u->capture || ui_list_moving(u)) ? 0.1 : s);
+}
+/* Sets the timer for when ui_tick next has something to do: never, most of the time. A timer and not only the sleep in ui_run,
+ * because it also works while Windows runs a loop of its own, such as for resizing or a system dialog. */
+static bool alarm_on;
+static double alarm_at; /* in seconds_of's clock, 0 once it went off */
+static void set_alarm(const ui *u) {
+    LARGE_INTEGER now;
+    double s = u->dirty && !IsIconic(u->hwnd) ? 0.05 : ui_next_tick(u), past = since_tick(&now);
+    if (s < 0) {
+        if (alarm_on) KillTimer(u->hwnd, 1);
+        alarm_on = false, alarm_at = 0;
+        return;
+    }
+    if (!alarm_on && past > 0.1) ticked = now, past = 0; /* in a loop of Windows, where sleep_now does not do it: the wait begins now */
+    s = fmax(s - past, 0.01);
+    double f = seconds_of(now), at = f + s;
+    if (alarm_at > 0 && alarm_at <= at + 0.002) return; /* soon enough. Setting it at every message would keep it from going off */
+    SetTimer(u->hwnd, 1, (UINT)fmin(ceil(s * 1000), USER_TIMER_MAXIMUM), NULL);
+    alarm_on = true, alarm_at = at;
 }
 
-static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+/* Windows says when something in the folders of the theme, the layout and the icons changes, so that nobody has to keep looking. */
+static HANDLE folders[3];
+static int folder_count(void) {
+    int n = 0;
+    while (n < 3 && folders[n]) n++;
+    return n;
+}
+static void folders_close(void) {
+    for (int i = 0; i < 3; i++) {
+        if (folders[i]) FindCloseChangeNotification(folders[i]);
+        folders[i] = NULL;
+    }
+}
+static void folders_watch(const ui *u) {
+    static char seen[3][PATH_CAP];
+    const char *now[3] = {u->wtheme.path, u->wlayout.path, u->wicons.path};
+    bool same = true;
+    for (int i = 0; i < 3; i++) same &= !ui_copy(seen[i], PATH_CAP, now[i]);
+    if (same && folder_count()) return;
+    folders_close();
+    for (int i = 0, n = 0; i < 3; i++) {
+        char dir[PATH_CAP];
+        WCHAR w[PATH_CAP];
+        snprintf(dir, sizeof dir, "%s", now[i]);
+        char *a = strrchr(dir, '/'), *b = strrchr(dir, '\\'), *end = a > b ? a : b;
+        if (i < 2 && end) *end = 0; /* the first two are files */
+        else if (i < 2) snprintf(dir, sizeof dir, "%s", *dir ? "." : "");
+        if (!*dir || !ui_wide(dir, w, PATH_CAP)) continue;
+        HANDLE h = FindFirstChangeNotificationW(w, FALSE, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_SIZE);
+        if (h != INVALID_HANDLE_VALUE) folders[n++] = h;
+    }
+}
+/* Sleeps until there is a message. */
+static void sleep_now(ui *u) {
+    int n = folder_count();
+    DWORD got = MsgWaitForMultipleObjectsEx((DWORD)n, folders, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    tick_now(u); /* whatever this message starts to wait for has not slept */
+    if (got >= (DWORD)n) return;
+    u->look_t = 1, FindNextChangeNotification(folders[got]); /* for a while: an editor may write in several steps */
+    set_alarm(u);
+}
+
+static LRESULT handle(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     ui *u = (ui *)GetWindowLongPtrW(h, GWLP_USERDATA);
     static WCHAR high;
     static DWORD last;
     static POINT at;
     static int clicks;
-    if (!u) return DefWindowProcW(h, m, wp, lp);
     float x = (float)GET_X_LPARAM(lp) / u->scale, y = (float)GET_Y_LPARAM(lp) / u->scale;
     switch (m) {
     case WM_PAINT:
@@ -373,7 +441,8 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (LOWORD(lp) != HTCLIENT) break;
         show_cursor(u);
         return TRUE;
-    case WM_TIMER: /* also keeps animation alive while Windows runs its own resize loop */
+    case WM_TIMER: /* see set_alarm, which follows */
+        alarm_at = 0;
         tick_now(u);
         if (u->dirty && GetTickCount64() - drawn > 30) InvalidateRect(h, NULL, FALSE);
         return 0;
@@ -383,6 +452,14 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     }
     return DefWindowProcW(h, m, wp, lp);
+}
+
+static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    ui *u = (ui *)GetWindowLongPtrW(h, GWLP_USERDATA);
+    if (!u) return DefWindowProcW(h, m, wp, lp);
+    LRESULT r = handle(h, m, wp, lp);
+    if (m != WM_DESTROY && m != WM_NCDESTROY && u->hwnd == h && !u->im.busy) set_alarm(u);
+    return r;
 }
 
 /* The first icon in the exe's resources, which Explorer shows for it too. */
@@ -420,9 +497,7 @@ static bool open_window(ui *u) {
 enum { STILL, ANIMATED, SCROLLING };
 static int moving(const ui *u) {
     if (IsIconic(u->hwnd) || (u->hrt && d2_CheckWindowState(u->hrt) & D2D1_WINDOW_STATE_OCCLUDED)) return STILL;
-    for (int i = 0; i < u->npanels; i++)
-        for (const ui_w *w = u->panels[i]->first; w; w = w->next)
-            if (w->type == W_LIST && w->scroll != w->scroll_to) return SCROLLING;
+    if (ui_list_moving(u)) return SCROLLING;
     return u->animate || atomic_load(&u->im.wake) ? ANIMATED : STILL;
 }
 
@@ -433,17 +508,19 @@ int ui_run(ui *u) {
     if (u->start_max && u->full_now) u->before.showCmd = SW_SHOWMAXIMIZED; /* for when fullscreen ends */
     ShowWindow(u->hwnd, u->start_max && !u->full_now ? SW_SHOWMAXIMIZED : SW_SHOWDEFAULT);
     u->start_max = false;
-    SetTimer(u->hwnd, 1, 50, NULL);
+    tick_now(u);
     MSG m = {0};
     while (m.message != WM_QUIT) {
         int how = moving(u);
-        if (how == STILL) { /* idle: sleep until something happens, or im_again_in is due */
-            double wait = u->im.due - u->im.time;
-            if (u->im.due > 0 && MsgWaitForMultipleObjectsEx(0, NULL, wait > 0 ? (DWORD)ceil(wait * 1000) : 0, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_TIMEOUT) {
-                tick_now(u);
-                goto after;
+        if (how == STILL) { /* idle: sleep until something happens, or until the timer */
+            folders_watch(u);
+            set_alarm(u);
+            if (!PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) {
+                sleep_now(u);
+                continue;
             }
-            if (GetMessageW(&m, NULL, 0, 0) <= 0) break;
+            if (m.message == WM_QUIT) break;
+            tick_now(u); /* the time before this message: what it starts begins to wait now */
             TranslateMessage(&m);
             DispatchMessageW(&m);
         } else {
@@ -458,13 +535,13 @@ int ui_run(ui *u) {
             }
             tick_now(u);
         }
-    after:
         follow_app(u);
         /* not while animating: the next step paints anyway, and a WM_PAINT would draw everything twice */
         if (u->dirty && u->hwnd && moving(u) == STILL) InvalidateRect(u->hwnd, NULL, FALSE);
     }
     atomic_store(&u->im.wnd, NULL);
     ui_jobs_end(u); /* before the app frees what they work on */
+    folders_close();
     drop_target(u);
     u->hwnd = NULL;
     return 0;

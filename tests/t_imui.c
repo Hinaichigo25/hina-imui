@@ -51,8 +51,8 @@ static ui *start(im_fn fn, struct state s) {
     return u;
 }
 #define STATE(...) ((struct state){__VA_ARGS__})
-#define FRAME(name) static void name(ui *u, double seconds, void *app)
-#define UNUSED (void)seconds, (void)app
+#define FRAME(name) static void name(ui *u, void *app)
+#define UNUSED (void)app
 static char *slurp(const char *path) {
     static char b[8192];
     FILE *f = fopen(path, "rb");
@@ -142,7 +142,7 @@ FRAME(f_stretchy) {
     UNUSED;
     if (!im_panel(u, "a", "A", 300, 200, UI_TITLE_BUTTONS, 0)) return;
     im_stick(u, UI_GROW_X | UI_GROW_Y);
-    im_list(u, 8, 8, 284, 166, cols, 2, 100, cell, NULL, &T.row);
+    im_list(u, im_at(8, 8), 284, 166, cols, 2, 100, cell, NULL, &T.row);
     T.w1 = im_last(u);
 }
 FRAME(f_menu) {
@@ -313,7 +313,7 @@ FRAME(f_checks) {
     ui_w **w[] = {&T.w1, &T.w2, &T.w3};
     for (int i = 0; i < 3; i++) {
         im_disabled(u, T.off[i]);
-        if (im_checkbox(u, 10, 10 + 30 * (float)i, 100, "box", &T.on[i])) calls++;
+        if (im_checkbox(u, im_at(10, 10 + 30 * (float)i), 100, "box", &T.on[i])) calls++;
         *w[i] = im_last(u);
     }
 }
@@ -321,20 +321,20 @@ FRAME(f_values) {
     UNUSED;
     static const char *const ic[] = {"play", "stop", "loop"};
     if (!im_panel(u, "p", "P", 300, 300, 0, 0)) return;
-    im_slider(u, 10, 10, 200, &T.a, 0, 100, NULL);
+    im_slider(u, im_at(10, 10), 200, &T.a, 0, 100, NULL);
     T.w1 = im_last(u);
-    im_number(u, 10, 50, 80, &T.b, 0, 10, 1);
+    im_number(u, im_at(10, 50), 80, &T.b, 0, 10, 1);
     T.w2 = im_last(u);
-    im_choice(u, 10, 90, ic, ic, 3, &T.pick);
+    im_choice(u, im_at(10, 90), ic, ic, 3, &T.pick);
     T.w3 = im_last(u);
 }
 FRAME(f_drop) {
     UNUSED;
     static const char *const it[] = {"one", "two", "three"};
     if (!im_panel(u, "p", "P", 300, 200, 0, 0)) return;
-    if (im_dropdown(u, 10, 10, 120, it, 3, &T.pick)) calls++;
+    if (im_dropdown(u, im_at(10, 10), 120, it, 3, &T.pick)) calls++;
     T.w1 = im_last(u);
-    im_checkbox(u, 10, 60, 100, "under the list", &T.on[0]);
+    im_checkbox(u, im_at(10, 60), 100, "under the list", &T.on[0]);
 }
 CTEST_SUITE("controls") {
     CTEST("a checkbox toggles on release, only when released over it, only when enabled") {
@@ -418,22 +418,22 @@ CTEST_SUITE("controls") {
 FRAME(f_audio) {
     UNUSED;
     if (!im_panel(u, "p", "P", 300, 300, 0, 0)) return;
-    im_toggle(u, 10, 10, "loop", "Loop", &T.on[0]);
+    im_toggle(u, im_at(10, 10), "loop", "Loop", &T.on[0]);
     T.w1 = im_last(u);
-    im_knob(u, 60, 10, 54, &T.a, -12, 12, "Knob");
+    im_knob(u, im_at(60, 10), 54, &T.a, -12, 12, "Knob");
     T.w2 = im_last(u);
-    im_range(u, 10, 80, 208, &T.b, &T.c, 0, 100, "Range");
+    im_range(u, im_at(10, 80), 208, &T.b, &T.c, 0, 100, "Range");
     T.w3 = im_last(u);
 }
 FRAME(f_tabs) {
     UNUSED;
     static const char *const names[] = {"One", "Two"};
     if (!im_panel(u, "p", "P", 400, 300, 0, 0)) return;
-    im_rating(u, 10, 10, &T.pick);
+    im_rating(u, im_at(10, 10), &T.pick);
     T.w1 = im_last(u);
-    im_tabs(u, 10, 50, 300, NULL, names, 2, &T.pick2);
+    im_tabs(u, im_at(10, 50), 300, NULL, names, 2, &T.pick2);
     T.w2 = im_last(u);
-    if (im_custom(u, 10, 100, 200, 40, quiet, NULL, T.clickable ? &T.a : NULL)) calls++;
+    if (im_custom(u, im_at(10, 100), 200, 40, quiet, NULL, T.clickable ? &T.a : NULL)) calls++;
     T.w3 = im_last(u);
 }
 CTEST_SUITE("audio controls") {
@@ -504,13 +504,13 @@ FRAME(f_tree) {
     UNUSED;
     static const ui_node n[] = {{"a", 0, NULL}, {"b", 1, "open"}, {"c", 2, NULL}, {"d", 1, NULL}, {"e", 0, NULL}};
     if (!im_panel(u, "p", "P", 300, 300, 0, 0)) return;
-    im_tree(u, 10, 10, 200, 200, n, 5, &T.node);
+    im_tree(u, im_at(10, 10), 200, 200, n, 5, &T.node);
     T.w1 = im_last(u);
 }
 FRAME(f_list) {
     UNUSED;
     if (!im_panel(u, "p", "P", 400, 400, 0, 0)) return;
-    im_list(u, 10, 10, 300, 300, cols, 2, T.rows, cell, NULL, &T.row);
+    im_list(u, im_at(10, 10), 300, 300, cols, 2, T.rows, cell, NULL, &T.row);
     T.w1 = im_last(u);
     if (T.clickable && im_sort(u, &T.col, &T.down)) calls++;
     if (!T.on[0]) return;
@@ -591,7 +591,7 @@ CTEST_SUITE("trees, sorting and right-click") {
 FRAME(f_text) {
     UNUSED;
     if (!im_panel(u, "p", "P", 300, 200, 0, 0)) return;
-    im_textbox(u, 10, 10, 200, T.text, sizeof T.text, "hint");
+    im_textbox(u, im_at(10, 10), 200, T.text, sizeof T.text, "hint");
     T.w1 = im_last(u);
 }
 CTEST_SUITE("text box") {
@@ -702,18 +702,18 @@ FRAME(f_draw) {
     for (int i = 0; i < 5; i++) {
         char n[64];
         snprintf(n, sizeof n, "test_icon%d", i);
-        im_icon_button(u, 10 + 40 * (float)i, 10, n, "");
+        im_icon_button(u, im_at(10 + 40 * (float)i, 10), n, "");
     }
-    im_icon_button(u, 210, 10, "no_such_icon", "");
-    im_progress(u, 10, 60, 200, 0.6);
-    im_slider(u, 10, 90, 200, &T.a, 0, 1, NULL);
+    im_icon_button(u, im_at(210, 10), "no_such_icon", "");
+    im_progress(u, im_at(10, 60), 200, 0.6);
+    im_slider(u, im_at(10, 90), 200, &T.a, 0, 1, NULL);
 }
 FRAME(f_icons) {
     UNUSED;
     if (!im_panel(u, "p", "P", 400, 200, 0, 0)) return;
-    im_icon_button(u, 10, 10, "stop", "");
-    im_icon_button(u, 50, 10, "palette", "");
-    im_icon_button(u, 90, 10, "volume", "");
+    im_icon_button(u, im_at(10, 10), "stop", "");
+    im_icon_button(u, im_at(50, 10), "palette", "");
+    im_icon_button(u, im_at(90, 10), "volume", "");
 }
 CTEST_SUITE("drawing") {
     CTEST("icon outlines suit what they are seen against") {
@@ -797,7 +797,7 @@ static void draw_pic(ui *u, ui_rect r, void *ud) {
 }
 FRAME(f_picture) { /* fills the window: 200 x 200 */
     UNUSED;
-    if (im_panel(u, "p", "", 200, 200, UI_NO_TITLE, 0)) im_custom(u, 0, 0, 200, 200, draw_pic, NULL, NULL);
+    if (im_panel(u, "p", "", 200, 200, UI_NO_TITLE, 0)) im_custom(u, im_at(0, 0), 200, 200, draw_pic, NULL, NULL);
 }
 static ui *picture(const uint32_t *px, int w, int h, bool alpha) {
     ui *u = app();
@@ -921,12 +921,12 @@ FRAME(f_input) {
     im_menu(u, "File");
     im_item(u, "Open", NULL);
     if (im_panel(u, "a", "A", 300, 0, 0, 0)) {
-        if (im_canvas(u, 10, 10, 200, 100, quiet, NULL, &K.m)) K.last = K.m, calls++;
+        if (im_canvas(u, im_at(10, 10), 200, 100, quiet, NULL, &K.m)) K.last = K.m, calls++;
         im_cursor(u, K.m.held ? UI_MOVE : UI_HAND);
         T.w1 = im_last(u);
-        im_textbox(u, 10, 120, 200, T.text, sizeof T.text, NULL);
+        im_textbox(u, im_at(10, 120), 200, T.text, sizeof T.text, NULL);
         T.w2 = im_last(u);
-        im_checkbox(u, 10, 150, IM_FIT, "Check", &T.on[0]);
+        im_checkbox(u, im_at(10, 150), IM_FIT, "Check", &T.on[0]);
         T.w3 = im_last(u);
     }
 }
@@ -1238,6 +1238,180 @@ CTEST_SUITE("long text") {
     }
 }
 
+/* ---- 0.5: the simpler calls, kept texts, and sleeping when there is nothing to do ---- */
+static struct simple {
+    bool first, again, box, popup;
+    ui_rect area;
+    double wait, level, seconds;
+    char text[32];
+    ui_w *a, *b, *fill, *edit;
+} S;
+FRAME(f_simple) {
+    UNUSED;
+    S.seconds += im_seconds(u);
+    if (S.again) im_again(u);
+    if (S.wait > 0) im_again_in(u, S.wait);
+    if (S.area.w > 0 && im_area(u, "bar", S.area)) {
+        im_icon_button(u, im_at(4, 6), "play", "Play");
+        S.a = im_last(u);
+        im_progress(u, IM_BELOW, IM_FILL, 0.5);
+        S.fill = im_last(u);
+    }
+    if (im_panel(u, "late", "Late", 300, 0, UI_TITLE_BUTTONS, 0)) {
+        im_label(u, IM_BELOW, 60, UI_text, "One");
+        im_icon_button(u, S.first ? IM_BELOW : IM_RIGHT, "stop", "Stop");
+        S.b = im_last(u);
+        im_textbox(u, IM_BELOW, IM_FILL, S.text, sizeof S.text, NULL);
+        S.edit = im_last(u);
+        im_meter(u, IM_BELOW, 100, 16, S.level);
+    }
+    im_menu(u, "View");
+    im_tick_panel(u, "late", "Late");
+}
+static ui *simple(void) {
+    memset(&S, 0, sizeof S);
+    return start(f_simple, STATE(0));
+}
+static ui *calm(void) { /* with nothing left that wants to move */
+    ui *u = simple();
+    u->dirty = false, u->tip[0] = 0;
+    return u;
+}
+
+CTEST_SUITE("less to write") {
+    CTEST("a position can be chosen with ?:") {
+        ui *u = simple();
+        CHECK(S.b->r.x > 60);
+        S.first = true;
+        ui_frame_now(u);
+        CHECK_EQ_INT((int)S.b->r.x, 12);
+        CHECK(S.b->r.y > 20);
+        ui_destroy(u);
+    }
+    CTEST("an area is exactly where it was put, and what fills it follows") {
+        ui *u = simple();
+        for (int w = 200; w <= 500; w += 150) {
+            S.area = (ui_rect){30, 40, (float)w, 80};
+            ui_frame_now(u);
+            ui_rect a = im_panel_where(u, "bar"), b = ui_where(S.a), f = ui_where(S.fill);
+            CHECK(a.x == 30 && a.y == 40 && a.w == (float)w && a.h == 80);
+            CHECK(b.x == 34 && b.y == 46);
+            CHECK(f.x + f.w == 30 + (float)w - 12);
+        }
+        ui_destroy(u);
+    }
+    CTEST("a menu item opens and closes a panel") {
+        ui *u = simple();
+        for (int i = 0; i < 4; i++) {
+            bool was = im_is_open(u, "late");
+            CHECK(was == (i % 2 == 0));
+            CHECK(u->menus[0]->it[0].on == was);
+            ui_key(u, VK_F10, 0), ui_key(u, VK_DOWN, 0), ui_key(u, VK_RETURN, 0);
+            CHECK(im_is_open(u, "late") == !was);
+        }
+        ui_destroy(u);
+    }
+    CTEST("im_seconds adds up to the time that passed") {
+        ui *u = simple();
+        S.again = true;
+        ui_frame_now(u);
+        S.seconds = 0;
+        for (int i = 0; i < 50; i++) ui_tick(u, 0.02), ui_frame_now(u);
+        CHECK(fabs(S.seconds - 1) < 1e-6);
+        S.again = false;
+        ui_frame_now(u);
+        S.seconds = 0;
+        ui_frame_now(u);
+        CHECK(S.seconds == 0);
+        ui_destroy(u);
+    }
+    CTEST("without its fonts the UI does not start") {
+        CHECK(ui_create(IMUI_TEST_DIR, IMUI_FILES "/icons") == NULL);
+    }
+    CTEST("a theme that does not exist changes nothing") {
+        ui *u = simple();
+        ui_theme t = *ui_get_theme(u);
+        ui_use_theme(u, "no such theme");
+        CHECK(!memcmp(&t, ui_get_theme(u), sizeof t));
+        ui_destroy(u);
+    }
+}
+CTEST_SUITE("kept texts") {
+    CTEST("a kept text measures the same as a new one, also after thousands of others") {
+        ui *u = app(), *fresh;
+        char s[64];
+        float first[40];
+        for (int i = 0; i < 40; i++) snprintf(s, sizeof s, "Text number %d", i * 37), first[i] = ui_text_width(u, s);
+        for (int i = 0; i < 5000; i++) snprintf(s, sizeof s, "Another %d", i), ui_text_width(u, s);
+        fresh = app();
+        for (int i = 39; i >= 0; i--) {
+            snprintf(s, sizeof s, "Text number %d", i * 37);
+            CHECK(ui_text_width(u, s) == first[i] && ui_text_width(fresh, s) == first[i]);
+        }
+        ui_destroy(u), ui_destroy(fresh);
+    }
+    CTEST("long texts that keep changing do not pile up") {
+        ui *u = app();
+        static char s[60001];
+        memset(s, 'a', sizeof s - 1);
+        for (int i = 0; i < 30; i++) s[i] = 'b', ui_text_width(u, s);
+        CHECK(u->text_bytes <= 400000);
+        ui_destroy(u);
+    }
+    CTEST("another font size or row height is measured anew") {
+        ui *u = app();
+        const char *s = "Two lines of text that are long enough to be broken somewhere";
+        float w = ui_text_width(u, s), h = ui_text_height(u, s, 200);
+        ui_get_theme(u)->font_size = 36;
+        CHECK(ui_text_width(u, s) > 1.5f * w);
+        ui_get_theme(u)->font_size = 18, ui_get_theme(u)->row_height = 40;
+        CHECK(ui_text_width(u, s) == w && ui_text_height(u, s, 200) == 2 * h);
+        ui_destroy(u);
+    }
+}
+CTEST_SUITE("sleeping") {
+    CTEST("with nothing to do there is no next tick") {
+        ui *u = calm();
+        CHECK(ui_next_tick(u) < 0);
+        u->hover_t = -1e9, snprintf(u->tip, sizeof u->tip, "never"); /* after a click the hover text stays away */
+        CHECK(ui_next_tick(u) < 0);
+        ui_destroy(u);
+    }
+    CTEST("it wakes up for what moves or waits") {
+        ui *u = calm();
+        snprintf(u->tip, sizeof u->tip, "soon"), u->hover_t = 0.2;
+        CHECK(fabs(ui_next_tick(u) - 0.25) < 1e-6);
+        ui_tick(u, ui_next_tick(u) + 0.001);
+        CHECK(u->tip_on);
+        ui_destroy(u);
+
+        u = calm();
+        ui_focus(S.edit, 0), u->blink_t = 0;
+        double t = ui_next_tick(u);
+        CHECK(t > 0.4 && t < 0.6);
+        bool on = u->caret_on;
+        ui_tick(u, t + 0.001);
+        CHECK(u->caret_on != on);
+        ui_destroy(u);
+
+        u = calm();
+        S.level = 1, ui_frame_now(u), ui_tick(u, 0.01), S.level = 0, ui_frame_now(u);
+        CHECK(ui_next_tick(u) >= 0 && ui_next_tick(u) < 0.1);
+        for (int i = 0; i < 100; i++) ui_tick(u, 0.05);
+        CHECK(ui_next_tick(u) < 0);
+        ui_destroy(u);
+
+        u = calm();
+        S.wait = 30, ui_frame_now(u);
+        CHECK(fabs(ui_next_tick(u) - 30) < 1e-6);
+        S.wait = 0, S.seconds = 0;
+        ui_tick(u, 30.001);
+        CHECK(fabs(S.seconds - 30.001) < 1e-6);
+        CHECK(ui_next_tick(u) < 0);
+        ui_destroy(u);
+    }
+}
+
 CTEST_MAIN()
 
 /* ---- im.h: the UI as one function that runs for every frame ---- */
@@ -1250,38 +1424,38 @@ static struct frame_app {
     ui_w *button, *slider, *box, *extra, *list, *tree, *label, *range, *a, *b;
 } A;
 static const ui_node tree[] = {{"a", 0, NULL}, {"b", 1, NULL}, {"c", 0, NULL}};
-static void frame(ui *u, double seconds, void *app) {
+static void frame(ui *u, void *app) {
     struct frame_app *a = app;
-    a->runs++, a->time += seconds;
+    a->runs++, a->time += im_seconds(u);
     if (a->again) im_again(u);
     if (im_panel(u, "p", "P", 400, 500, UI_TITLE_BUTTONS, 0)) {
-        im_label(u, 10, 5, 300, UI_text, "clicks %d", a->clicks); /* above the button, so it needs the second pass */
+        im_label(u, im_at(10, 5), 300, UI_text, "clicks %d", a->clicks); /* above the button, so it needs the second pass */
         a->label = im_last(u);
-        if (im_icon_button(u, 10, 30, "play", "Play")) a->clicks++;
+        if (im_icon_button(u, im_at(10, 30), "play", "Play")) a->clicks++;
         a->button = im_last(u);
-        im_slider(u, 10, 70, 208, &a->v, 0, 100, "V");
+        im_slider(u, im_at(10, 70), 208, &a->v, 0, 100, "V");
         a->slider = im_last(u);
-        im_textbox(u, 10, 100, 200, a->text, sizeof a->text, "hint");
+        im_textbox(u, im_at(10, 100), 200, a->text, sizeof a->text, "hint");
         a->box = im_last(u);
         for (int i = 0; i < 3; i++) /* no names needed in a loop */
-            if (im_icon_button(u, 100 + 40 * (float)i, 30, "stop", "")) a->hits = a->hits * 10 + i + 1;
+            if (im_icon_button(u, im_at(100 + 40 * (float)i, 30), "stop", "")) a->hits = a->hits * 10 + i + 1;
         if (a->show) {
-            if (im_checkbox(u, 10, 130, 100, "Extra", &a->on)) a->show = false; /* takes itself away */
+            if (im_checkbox(u, im_at(10, 130), 100, "Extra", &a->on)) a->show = false; /* takes itself away */
             a->extra = im_last(u);
         }
-        im_range(u, 10, 160, 208, &a->low, &a->high, 0, 100, "R");
+        im_range(u, im_at(10, 160), 208, &a->low, &a->high, 0, 100, "R");
         a->range = im_last(u);
-        im_list(u, 10, 200, 300, 120, cols, 2, a->rows, cell, NULL, &a->row);
+        im_list(u, im_at(10, 200), 300, 120, cols, 2, a->rows, cell, NULL, &a->row);
         a->list = im_last(u);
         if (im_sort(u, &a->col, &a->down)) a->sorts++;
         im_popup(u);
         if (im_item(u, "One", NULL)) a->item = 1;
         im_menu_line(u);
         if (im_item(u, "Two", "play")) a->item = 2;
-        im_tree(u, 10, 330, 200, 80, tree, 3, &a->node);
+        im_tree(u, im_at(10, 330), 200, 80, tree, 3, &a->node);
         a->tree = im_last(u);
     }
-    if (a->show_panel && im_panel(u, "late", "Late", 100, 60, 0, 0)) im_label(u, 5, 5, 80, UI_text, "late");
+    if (a->show_panel && im_panel(u, "late", "Late", 100, 60, 0, 0)) im_label(u, im_at(5, 5), 80, UI_text, "late");
     im_menu(u, "Menu");
     if (im_tick(u, "Tick", a->ticked)) a->ticked = !a->ticked;
 }
@@ -1557,7 +1731,7 @@ FRAME(f_job) {
     UNUSED;
     J.runs++;
     if (!im_panel(u, "p", "P", 300, 200, 0, 0)) return;
-    im_label(u, 10, 10, 200, UI_text, "result %d", J.shown); /* above the line that changes it */
+    im_label(u, im_at(10, 10), 200, UI_text, "result %d", J.shown); /* above the line that changes it */
     J.label = im_last(u);
     J.progress = im_job_progress(J.job);
     if (im_job_done(u, &J.job)) J.shown = J.out, J.taken++;
@@ -1644,7 +1818,7 @@ static struct {
 } D;
 FRAME(f_dialog) {
     (void)app;
-    D.frames++, D.waited += seconds;
+    D.frames++, D.waited += im_seconds(u);
     if (D.want > 0) im_again_in(u, D.want);
     D.keys += im_key(u, 'S', UI_CTRL) + im_key(u, UI_KEY_ENTER, 0) + im_key(u, UI_KEY_ESCAPE, 0);
     while (im_dropped(u)) D.drops++;
