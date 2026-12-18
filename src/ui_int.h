@@ -1,0 +1,227 @@
+/* ui_int.h - shared by the ui_*.c files only. */
+#ifndef HINA_IMUI_INT_H
+#define HINA_IMUI_INT_H
+
+#define COBJMACROS
+#define WIN32_LEAN_AND_MEAN
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#endif
+#include <windows.h>
+#include <d2d1.h>
+#include <dwrite_3.h>
+#include <stdatomic.h>
+#include "ui.h"
+
+typedef struct ui_panel ui_panel;
+typedef struct ui_menu ui_menu;
+
+enum { W_LABEL, W_ICON, W_CHECK, W_CHOICE, W_DROP, W_NUMBER, W_SLIDER, W_PROGRESS, W_TEXT, W_TAGS,
+       W_CUSTOM, W_LIST, W_TOGGLE, W_RANGE, W_KNOB, W_RATING, W_METER, W_TABS };
+enum { MI_ITEM, MI_SLIDER, MI_LINE };
+#define MENU_MAX 40
+#define UNDO_MAX 64
+
+typedef struct menu_item {
+    int kind;
+    char text[64], icon[24];
+    bool box, on;              /* has a tick box, and it is ticked */
+    float *num, lo, hi;
+} menu_item;
+
+struct ui_menu { char title[32]; menu_item it[MENU_MAX]; int n; ui_rect bar; bool popup; };
+
+typedef struct edit_state { WCHAR *s; int caret; } edit_state;
+
+struct ui_w {
+    ui_panel *p;
+    int type, stick;
+    ui_rect r;
+    char text[128], icon[32];
+    ui_color color;
+    bool enabled;
+    const ui_rgb *colors;      /* slider track */
+    int ncolors;
+    double val, val2, lo, hi, step; /* val2: high end of a range, peak of a meter */
+    const char *const *items, *const *tips;
+    int nitems;
+    bool clickable;            /* custom drawings: whether they take the mouse */
+    ui_draw_fn draw;
+    ui_cell_fn cell;
+    ui_swatch_fn swatch;
+    void *ud;
+    const ui_column *cols;
+    int ncols, rows;
+    double scroll, scroll_to; /* logical px */
+    int sort_col;
+    bool sortable, sort_desc;
+    const ui_node *nodes;      /* a tree is a list whose rows are the nodes in view */
+    int nnodes, *map;
+    bool *open;
+    ui_menu *menu;
+    /* text box */
+    WCHAR *buf, *comp;
+    int len, cap, caret, anchor, comp_caret;
+    float view_x;
+    edit_state undo[UNDO_MAX];
+    int nundo, undo_at;
+    bool typing; /* the last edit was typing, so it joins the same undo step */
+    bool hidden, fresh;        /* not called in the last frame; made in this one */
+    unsigned seen;             /* frame it was last called in */
+    ui_w *next;
+};
+
+struct ui_panel {
+    ui *u;
+    char id[32], title[64];
+    ui_rect base;        /* at the layout's base window size */
+    float dw, dh;        /* size its widgets were placed for */
+    int flags, stick, visible, collapsed;
+    ui_rgb accent;
+    ui_w *first, *last;
+    unsigned seen, ran;        /* frame it was last called in, and last had its widgets called in */
+    bool gone;                 /* closed because it was not called, not by the user */
+};
+
+typedef struct icon_shape { ID2D1PathGeometry *g; bool fill, stroke, fill_cur, stroke_cur; ui_rgb fc, sc; float sw; } icon_shape;
+typedef struct icon { char name[32]; icon_shape sh[24]; int n; float vb[4]; } icon;
+#define PATH_CAP (MAX_PATH * 4) /* UTF-8 bytes */
+typedef struct watched { char path[PATH_CAP]; FILETIME t; } watched;
+bool ui_wide(const char *utf8, WCHAR *out, int cap); /* false when it does not fit */
+bool ui_file_time(const char *path, FILETIME *t);
+
+enum { EV_NONE, EV_CHANGE, EV_SORT, EV_ITEM };
+typedef struct im_job im_job;
+struct im {                    /* im.c */
+    void (*fn)(ui *u, double seconds, void *app);
+    void *app;
+    double time;               /* animation time no frame has had yet */
+    unsigned serial;
+    bool busy;                 /* inside fn */
+    int kind;                  /* what the user just did, */
+    const void *what;          /* and to which widget or menu item */
+    ui_panel *panel;
+    ui_w *last;
+    ui_menu *menu;
+    int stick;
+    bool off;
+    bool more;                 /* this pass took a job's result: run another so everything shows it */
+    im_job *jobs;
+    double wake_t;             /* how long a wake has waited for a repaint */
+    /* the only fields other threads touch */
+    _Atomic(HWND) wnd;
+    atomic_bool wake, news;    /* a frame is wanted now; progress was reported */
+};
+
+struct ui {
+    struct im im;
+    ui_theme th;
+    char icon_dir[PATH_CAP];
+    float w, h, scale;         /* logical size, device pixels per logical pixel */
+    float base_w, base_h, min_w, min_h;
+    ui_panel *panels[48];      /* back to front */
+    int npanels;
+    ui_panel *active;
+    ui_menu *menus[12];
+    int nmenus;
+    bool locked, dirty;
+    char title[64];
+    bool maximized, focused;
+    int press, command;        /* window button held down, window button clicked */
+    uintptr_t spot; /* what is lit under the mouse, see hover_spot */
+
+    /* input */
+    float mx, my;
+    ui_w *hot, *focus, *capture;
+    bool focus_ring;           /* focus came from the keyboard */
+    int part;                  /* which piece of the captured widget is held */
+    float grab;
+    ui_panel *drag;
+    ui_rect drag_from;
+    float drag_x, drag_y;      /* where it was grabbed */
+    double grab_val;           /* a knob's value then */
+    ui_panel *edge_p;          /* panel whose edge is under the mouse or being dragged */
+    int edge;
+    struct { ui_rect r; int axis; } guide[24]; /* lines to everything the dragged panel lines up with */
+    int nguides;
+    ui_menu *open;             /* open menu-bar menu */
+    ui_w *drop;                /* or open drop-down */
+    ui_menu *popups[12];
+    int npopups;
+    float pop_x, pop_y;
+    int pop_hot, pop_drag;
+    bool animate;              /* im_again was called in the last frame */
+    double hover_t, blink_t, watch_t, repeat_t;
+    char tip[128];
+    bool tip_on, caret_on;
+
+    watched wtheme, wlayout, wicons;
+
+    /* drawing */
+    ID2D1Factory *d2d;
+    IDWriteFactory5 *dw;
+    IDWriteFontCollection1 *fonts;
+    IDWriteFontFallback *fallback;
+    IDWriteTextFormat *fmt;
+    IDWriteInlineObject *dots;
+    float fmt_px;
+    ID2D1RenderTarget *rt;     /* borrowed while drawing */
+    ID2D1SolidColorBrush *br;
+    float alpha;
+    icon *icons[64];
+    int nicons;
+
+    HWND hwnd;
+    ID2D1HwndRenderTarget *hrt;
+};
+
+/* ui_draw.c */
+bool ui_gfx_init(ui *u, const char *font_dir);
+void ui_gfx_free(ui *u);
+void ui_icons_free(ui *u);
+void ui_paint(ui *u, ID2D1RenderTarget *rt); /* whole frame, between BeginDraw and EndDraw */
+void ui_clip(ui *u, ui_rect r);
+void ui_unclip(ui *u);
+void ui_background_draw(ui *u);
+IDWriteTextLayout *ui_layout(ui *u, const WCHAR *s, int n, float w); /* device px */
+float ui_px(const ui *u, float v);
+void ui_brush(ui *u, ui_rgb c);
+/* im.c */
+void ui_jobs_end(ui *u);                     /* stops and waits for every job */
+void ui_jobs_free(ui *u);
+void ui_frame_now(ui *u);                    /* runs the app's frame function, if it has one */
+void ui_event(ui *u, int kind, const void *what); /* the user changed this widget or picked this menu item */
+/* ui.c */
+ui_w *ui_add(ui_panel *p, ui_w *after, int type, ui_rect r); /* after NULL: first */
+ui_panel *ui_panel_add(ui *u, const char *id, const char *title, float w, float h, int flags, ui_rgb accent);
+void ui_panel_show(ui_panel *p, bool show);
+ui_menu *ui_menu_add(ui *u, const char *title);
+ui_menu *ui_menu_popup(ui *u);               /* not in the menu bar */
+void ui_set_value(ui_w *w, double v);
+void ui_set_text(ui_w *w, const char *text);
+void ui_list_rows(ui_w *w, int rows);        /* new contents: back to the top, first row selected */
+int ui_tree_node(const ui_w *w);             /* index of the selected node, -1 for none */
+void ui_tree_nodes(ui_w *w, const ui_node *nodes, int n);
+ui_rect ui_panel_rect(const ui_panel *p);
+ui_rect ui_w_rect(const ui_w *w);
+bool ui_in(ui_rect r, float x, float y);
+float ui_bar_h(const ui *u);
+float ui_frame_w(const ui *u);
+void ui_drag_end(ui *u);
+ui_rect ui_pop_rect(ui *u);
+float ui_pop_row_h(const ui *u);
+int ui_pop_count(ui *u);
+ui_rect ui_list_body(const ui_w *w);
+float ui_list_max(const ui_w *w);
+ui_rect ui_list_thumb(const ui_w *w);
+ui_rect ui_title_button(const ui_panel *p, int i); /* 0 collapse, 1 close */
+void ui_layout_load(ui *u, ui_panel *only); /* only: just this panel, NULL for all and the window size */
+void ui_watch_file(watched *w, const char *path);
+bool ui_file_changed(watched *w);
+ui_rect ui_list_col(const ui_w *w, int i); /* its title cell */
+void ui_tab_rects(ui_w *w, ui_rect *out);
+bool ui_node_has_kids(const ui_w *w, int node);
+void ui_tag_rects(ui_w *w, ui_rect *out);
+char *ui_read_file(const char *path, size_t *len);
+float ui_caret_x(ui *u, ui_w *w, int pos); /* logical px from the text start, including IME text */
+#endif

@@ -1,0 +1,105 @@
+# How hina-imui looks and works
+
+## Changing the look
+
+The demo (`build.bat`) reads these files from the source folder and picks up a saved edit within about a quarter of a second.
+
+| To change | Edit |
+| --- | --- |
+| Colors, sizes, font size, background | [themes/dark.ini](ui/themes/dark.ini), [themes/tan.ini](ui/themes/tan.ini) |
+| Where windows sit and how they follow the main window | [layout.ini](demo/layout.ini) |
+| Icons | [icons/*.svg](ui/icons) in any text or vector editor |
+| What is inside each window | [demo.c](demo/demo.c), then rebuild |
+| How a kind of widget is drawn | `draw_widget` in [ui_draw.c](src/ui_draw.c), then rebuild |
+
+Inside the demo: **Theme colors** edits the colors live, and File > Save theme writes them back to the theme file
+with its comments kept. File > Save layout does the same for window positions.
+
+Icons use a small part of SVG: `path`, `rect`, `circle`, `line`, with `fill`, `stroke` and `stroke-width`.
+A `currentColor` stroke on a filled shape becomes a shade of the shape's own color, blended toward the theme's `icon_line`
+(white in dark, near-black in tan) by `icon_shade` percent. On a line without a fill it is the theme's text color. Colored
+lines get an outline of their own where the theme sets `icon_edge` (tan does, so they stand out on pale buttons).
+Transforms, groups with their own colors, gradients and text are ignored, so flatten those before saving.
+
+## The look
+
+- Black background, dark purple windows, thin outlines, square corners. Color comes from icons, the small square in
+  each title, and the pink active window.
+- Two kinds of title bar: with collapse and close buttons, and static.
+- The app draws its own title bar, border and window buttons, in the same style as the windows inside it. Nothing of the
+  Windows frame shows. Moving, edge resizing and Win+arrow keys still work, because the OS window keeps its normal style.
+- Buttons are always icons, with a name on hover. There is no text button. Words are for checkboxes, lists and menus.
+- One rainbow everywhere, violet for quiet to red for loud: slider tracks, the player's bars, Rainbow stars. Its seven
+  colors are in the theme file. A slider is one piece: its own track fills up. Color sliders show the colors they give.
+- Options are square boxes with a check mark. "Pick one" is a row of joined icon buttons with one pressed.
+- Backgrounds: Stars, Rainbow stars, Constellations, Grid, Horizon, Plain, plus brightness. They never move.
+- Font: VT323 at 18 px, with BIZ UDPGothic at 12 px for Japanese. Both are stored in `ui/fonts`.
+  VT323's dots are 1/25 of its size and miss whole pixels at 18 px, so text is smoothed. `render = sharp` forces hard edges, which bends letters except at 25 or 50 px.
+- The layout is mostly fixed. Resizing moves windows with an edge (`right`, `bottom`) or stretches them
+  (`grow-x`, `grow-y`); nothing is zoomed.
+- Windows move by their title and resize by any edge or corner; the edge lights up green, and no grip is drawn.
+- Windows sit on a fine grid (`grid`, 6 px), and follow the app's size in whole grid steps, so they can always line up
+  exactly. While dragging or resizing, a green line runs along every edge that is level with, or touching, another
+  window's edge, and a short one bridges the usual `gap`. The lines only show; they never pull.
+
+## How it works
+
+| File | Job |
+| --- | --- |
+| `src/im.h`, `im.c` | What an app uses: the UI as one function that runs for every frame |
+| `ui.h` | The base under it: app, theme, files, custom drawing, input |
+| `ui.c` | Windows, widgets, menus, keyboard and mouse. No OS window, so tests drive it directly |
+| `ui_draw.c` | Direct2D and DirectWrite drawing, SVG icons, backgrounds |
+| `ui_theme.c` | Reading, saving and watching the `.ini` files |
+| `ui_win.c` | The Win32 window, display scaling, Japanese input, PNG shots |
+
+Win32, Direct2D and DirectWrite are part of Windows, so an app ships no UI DLLs: only the two fonts, which can
+later be built into the exe. SDL3 was considered for the window and left out, because the library is
+Windows-only anyway and it would add a DLL.
+
+An app writes its UI as one function, with its own variables holding every value:
+
+```c
+if (im_range(u, 10, 32, 232, &d->shortest, &d->longest, 0, 240, "Only sounds this long")) refill(d);
+im_label(u, 42, 8, 200, UI_text, "%.0f to %.0f seconds", d->shortest, d->longest);
+```
+
+- It looks like a UI that redraws all the time, but a frame runs only when something happens, so an idle app uses no CPU.
+- After a change it runs twice: once to report the change, once so that everything shows the result.
+- Work belongs inside an `if` that a widget returned true for, never directly in the frame.
+- A widget is known by its panel, kind and position, so it needs no name. Its cursor, scrolling and so on are kept.
+- `im_again` keeps frames coming (about 60 a second) while something plays or progresses.
+- Slow work goes in a job: `im_job_start` runs a function on another thread, and `im_job_done` is true once when its
+  result is ready. Until then its data belongs to the thread, so no locks are needed. `im_wake` is for an app's own threads.
+- Filling list rows and custom drawing are still functions you pass in, because they run while painting.
+
+Widgets so far:
+
+| Kind | Widgets |
+| --- | --- |
+| Buttons | icon button, toggle (stays pressed), joined choice, checkbox |
+| Values | slider, color slider, two-handle range, knob, number box, rating from -3 to 3 |
+| Showing | label, progress bar, level meter with peak hold, custom drawing (can be clicked and dragged, for seeking) |
+| Data | list (rows are asked for only while visible, columns sort), tree, tags, tabs, drop-down |
+| Text | one-line text box with undo and Japanese input |
+| Menus | menu bar, right-click menu, with icons, ticks and sliders |
+
+## Checking it
+
+[tests/t_imui.c](tests/t_imui.c) covers input, text editing, files and drawing without a window. Pictures and speed:
+
+```bat
+bin\imui_demo.exe --shot shot.png --scale 1.5 --background grid
+```
+
+```bat
+bin\imui_demo.exe --bench
+```
+
+## Not done
+
+- One font size for a whole app, and only the two fonts that come with it.
+- No screen-reader support. It would have to be written (UI Automation).
+- Text boxes are one line. No column resizing, multi-select, dialogs, or file drag and drop.
+- Windows only.
+- Mixed-scale monitors and typing with a real Japanese IME still need a check by hand.

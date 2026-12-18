@@ -1,0 +1,122 @@
+/*
+ * im.h - write the UI as one function that runs for every frame. No callbacks, nothing to keep in step.
+ *
+ *     static void frame(ui *u, double seconds, void *app) {
+ *         settings *s = app;
+ *         if (im_panel(u, "sound", "Sound", 252, 120, UI_TITLE_BUTTONS, 0xff5a5a)) {
+ *             if (im_icon_button(u, 10, 10, "play", "Play")) play(s);
+ *             im_slider(u, 10, 50, 200, &s->volume, 0, 100, "Volume");
+ *             im_label(u, 10, 80, 200, UI_text, "Volume: %.0f", s->volume);
+ *         }
+ *     }
+ *
+ * Your variables hold the values. A widget shows the variable it points to, writes to it when the user changes it, and
+ * returns true in that one call.
+ *
+ * When frame() runs: at once when the user changes something, then once more so code above the change shows it too; once
+ * before each repaint; and about 60 times a second while im_again is called. It does not run while nothing happens.
+ * So do slow work only when something returned true, never in every frame.
+ * `seconds` is the time since the last animated frame, and 0 in all other calls.
+ *
+ * A widget is recognized by its panel, kind and position, so a loop needs no names. Keep positions fixed: one that moves
+ * every frame would be a new widget each time (draw moving things in im_custom). A widget or panel that is not called is
+ * not shown. Menus always stay. Text and arrays marked "kept" must stay valid until the next frame; the rest is copied.
+ */
+#ifndef HINA_IMUI_IM_H
+#define HINA_IMUI_IM_H
+
+#include "ui.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef void (*im_fn)(ui *u, double seconds, void *app);
+void im_start(ui *u, im_fn fn, void *app); /* also runs it once, so the panels exist for ui_use_layout_file */
+void im_again(ui *u);                      /* something is moving: run another frame soon */
+
+/* False while the panel is closed or collapsed: skip its widgets. */
+bool im_panel(ui *u, const char *id, const char *title, float w, float h, int flags, ui_rgb accent);
+bool im_is_open(ui *u, const char *id);
+void im_open(ui *u, const char *id, bool open);
+
+/* ---- before a widget, for that one only ---- */
+void im_stick(ui *u, int flags); /* UI_GROW_X and so on */
+void im_disabled(ui *u, bool disabled);
+
+/* ---- widgets. tip: hover text, or NULL ---- */
+#if defined(__GNUC__)
+__attribute__((format(gnu_printf, 6, 7)))
+#endif
+void im_label(ui *u, float x, float y, float w, ui_color color, const char *fmt, ...);
+void im_icon(ui *u, float x, float y, float size, const char *icon); /* icon: kept */
+bool im_icon_button(ui *u, float x, float y, const char *icon, const char *tip);
+bool im_toggle(ui *u, float x, float y, const char *icon, const char *tip, bool *on);
+bool im_checkbox(ui *u, float x, float y, float w, const char *text, bool *on);
+bool im_choice(ui *u, float x, float y, const char *const *icons, const char *const *tips, int n, int *value); /* arrays: kept */
+bool im_tabs(ui *u, float x, float y, float w, const char *const *icons, const char *const *names, int n, int *value); /* kept */
+bool im_dropdown(ui *u, float x, float y, float w, const char *const *items, int n, int *value); /* kept */
+bool im_tags(ui *u, float x, float y, float w, const char *const *items, int n, int *value); /* kept; -1 for none */
+bool im_rating(ui *u, float x, float y, int *value); /* -3 to 3 */
+bool im_number(ui *u, float x, float y, float w, double *value, double lo, double hi, double step);
+bool im_slider(ui *u, float x, float y, float w, double *value, double lo, double hi, const char *tip);
+bool im_color_slider(ui *u, float x, float y, float w, double *value, double lo, double hi, const char *tip,
+                     const ui_rgb *colors, int n); /* colors: kept */
+bool im_range(ui *u, float x, float y, float w, double *low, double *high, double lo, double hi, const char *tip);
+bool im_knob(ui *u, float x, float y, float size, double *value, double lo, double hi, const char *tip);
+void im_progress(ui *u, float x, float y, float w, double fraction);
+void im_meter(ui *u, float x, float y, float w, float h, double level);
+bool im_textbox(ui *u, float x, float y, float w, char *buf, size_t cap, const char *hint); /* UTF-8; cap limits the text */
+/* draw runs while painting. at: NULL, or where along it (0..1) the user clicked or dragged. */
+bool im_custom(ui *u, float x, float y, float w, float h, ui_draw_fn draw, void *ud, double *at);
+
+/* cell is asked only for rows in view. Set *row to IM_TOP after changing the contents: back to the top, first row selected. */
+#define IM_TOP (-1)
+bool im_list(ui *u, float x, float y, float w, float h, const ui_column *cols, int ncols, /* cols: kept */
+             int rows, ui_cell_fn cell, void *ud, int *row);
+bool im_tree(ui *u, float x, float y, float w, float h, const ui_node *nodes, int n, int *node); /* nodes: kept */
+
+/* ---- after a widget, for that one ---- */
+bool im_sort(ui *u, int *column, bool *descending); /* list titles become clickable; -1 for unsorted. True: sort now */
+void im_swatches(ui *u, ui_swatch_fn fn);           /* color squares in a list */
+void im_popup(ui *u);                               /* the im_item calls that follow are its right-click menu */
+
+/* ---- slow work on another thread ----
+ *     static void search(im_job *job, void *data) {                  runs on its own thread: no im_ or ui_ calls but
+ *         for (int i = 0; i < n && !im_job_stopping(job); i++) {     im_job_stopping, im_job_report and im_wake
+ *             ...
+ *             im_job_report(job, (double)i / n);
+ *         }
+ *     }
+ *     if (im_icon_button(u, 10, 10, "search", "Search")) im_job_start(u, &s->job, search, &s->found);
+ *     if (im_job_done(u, &s->job)) show(&s->found);                  once, when the thread has ended
+ *     im_progress(u, 10, 50, 200, im_job_progress(s->job));
+ *
+ * No locks needed as long as you keep one rule: between start and done, `data` belongs to the thread and the UI leaves it
+ * alone. Call im_job_done outside im_panel's if, or a closed panel keeps the result waiting. Jobs still running when the
+ * window closes are told to stop and waited for before ui_run returns, so check im_job_stopping often. */
+typedef struct im_job im_job; /* keep a pointer, NULL at first: it is set while the job runs */
+typedef void (*im_job_fn)(im_job *job, void *data);
+bool im_job_start(ui *u, im_job **job, im_job_fn fn, void *data); /* false if it still runs or no thread could be made */
+bool im_job_done(ui *u, im_job **job);  /* also true for a job that was stopped early: have fn note whether it got to the end */
+double im_job_progress(const im_job *job); /* as last reported; 0 for NULL */
+void im_job_stop(im_job *job);          /* asks; it still runs until im_job_done */
+bool im_job_stopping(const im_job *job);
+void im_job_report(im_job *job, double fraction); /* as often as you like: shown up to 20 times a second */
+void im_wake(ui *u); /* from any thread, for your own threads: run a frame soon. Many calls make one frame */
+
+/* ---- for tests: the widget just called, and where a panel is ---- */
+ui_w *im_last(ui *u);
+ui_rect im_panel_where(ui *u, const char *id);
+
+/* ---- menus ---- */
+void im_menu(ui *u, const char *title);
+bool im_item(ui *u, const char *text, const char *icon); /* icon: NULL for none. True when picked */
+bool im_tick(ui *u, const char *text, bool on);
+void im_menu_line(ui *u);
+void im_menu_slider(ui *u, const char *text, float *value, float lo, float hi);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
