@@ -2,7 +2,7 @@
 
 The middle number goes up when an app may have to change its code, the last one when it does not.
 
-## Not released yet
+## 0.5.1
 
 - The font is Departure Mono at 11 px instead of VT323 at 18 px: a pixel font that is fully sharp. Text is a little narrower.
   If your app has its own theme file, set `font_size = 11` there. `VT323-Regular.ttf` is no longer included.
