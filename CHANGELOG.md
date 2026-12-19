@@ -2,6 +2,10 @@
 
 The middle number goes up when an app may have to change its code, the last one when it does not.
 
+## Not released yet
+
+- Large pictures with transparency load faster: 24 megapixels in 83 ms instead of 127. They look the same.
+
 ## 0.5.1
 
 - The font is Departure Mono at 11 px instead of VT323 at 18 px: a pixel font that is fully sharp. Text is a little narrower.

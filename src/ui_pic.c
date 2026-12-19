@@ -45,7 +45,12 @@ void ui_pictures_drop(ui *u, const void *target) {
 }
 void ui_pictures_free(ui *u) { while (u->pictures) ui_picture_free(u->pictures); }
 
-static uint8_t times(unsigned c, unsigned a) { return (uint8_t)((c * a + 127) / 255); }
+/* A pixel with its colors multiplied by its alpha, rounded. Red and blue go in one number, so this is fast on any processor. */
+static uint32_t times_alpha(uint32_t p) {
+    uint32_t a = p >> 24, rb = (p & 0xff00ff) * a + 0x800080, g = (p >> 8 & 0xff) * a + 0x80;
+    rb = (rb + (rb >> 8 & 0xff00ff)) >> 8 & 0xff00ff; /* the same as / 255 */
+    return a << 24 | rb | ((g + (g >> 8)) & 0xff00);
+}
 /* Direct2D wants colors already multiplied by alpha. `ready`: they are. */
 static ID2D1Bitmap *upload(ID2D1RenderTarget *rt, const uint8_t *from, size_t pitch, int w, int h, bool alpha, bool ready) {
     uint8_t *own = NULL;
@@ -54,8 +59,10 @@ static ID2D1Bitmap *upload(ID2D1RenderTarget *rt, const uint8_t *from, size_t pi
         for (int y = 0; y < h; y++) {
             const uint8_t *s = from + (size_t)y * pitch;
             uint8_t *d = own + (size_t)y * (size_t)w * 4;
-            for (int x = 0; x < w; x++, s += 4, d += 4)
-                d[0] = times(s[0], s[3]), d[1] = times(s[1], s[3]), d[2] = times(s[2], s[3]), d[3] = s[3];
+            for (int x = 0; x < w; x++, s += 4, d += 4) {
+                uint32_t c;
+                memcpy(&c, s, 4), c = times_alpha(c), memcpy(d, &c, 4);
+            }
         }
         from = own, pitch = (size_t)w * 4;
     }
