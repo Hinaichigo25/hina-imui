@@ -1,11 +1,9 @@
 /* ui.c - panels, widgets, menus and input. Knows nothing about the OS window, so tests drive it directly. */
-#include "ui_int.h"
+#include "widgets/widget.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 bool ui_copy(char *to, size_t cap, const char *s) {
     size_t n = strnlen(s, cap);
@@ -38,11 +36,7 @@ ui *ui_create(const char *font_dir, const char *icon_dir) {
     return u;
 }
 static void w_free(ui_w *w) {
-    for (int k = 0; k < w->nundo; k++) free(w->undo[k].s);
-    free(w->buf);
-    free(w->comp);
-    free(w->map);
-    free(w->open);
+    if (w->kind->freed) w->kind->freed(w);
     free(w->para);
     free(w->tip);
     free(w);
@@ -103,8 +97,10 @@ void *ui_window(const ui *u) { return u->hwnd; }
 void ui_quit(ui *u) { u->quit = true; if (u->hwnd) PostMessageW(u->hwnd, WM_CLOSE, 0, 0); }
 void ui_set_mods(ui *u, int mods) { u->mods = mods; }
 void ui_use_theme_file(ui *u, const char *path) {
+    ui_theme t;
+    ui_theme_default(&t); /* not on top of the theme before it: a short file looks the same whatever came first */
     ui_watch_file(&u->wtheme, path);
-    ui_theme_load(&u->th, path);
+    if (ui_theme_load(&t, path)) u->th = t;
     u->dirty = true;
 }
 void ui_use_theme(ui *u, const char *name) {
@@ -205,95 +201,7 @@ int ui_cursor(const ui *u) {
     if (we || ns) return we ? UI_SIZE_WE : UI_SIZE_NS;
     const ui_w *w = u->capture ? u->capture : u->pan ? u->pan : u->hot;
     if (!w || !w->enabled) return UI_ARROW;
-    return w->cursor != UI_ARROW ? w->cursor : u->hot && u->hot->type == W_TEXT ? UI_IBEAM : UI_ARROW;
-}
-
-void ui_tag_rects(ui_w *w, ui_rect *o) {
-    ui_rect r = ui_w_rect(w);
-    float h = w->p->u->th.row_height, x = r.x, y = r.y;
-    for (int i = 0; i < w->nitems; i++) {
-        float tw = ui_text_width(w->p->u, w->items[i]) + 16;
-        if (x > r.x && x + tw > r.x + r.w) x = r.x, y += h + 6;
-        o[i] = (ui_rect){x, y, tw, h};
-        x += tw + 6;
-    }
-}
-
-void ui_tab_rects(ui_w *w, ui_rect *o) {
-    ui_rect r = ui_w_rect(w);
-    for (int i = 0; i < w->nitems; i++) {
-        o[i] = (ui_rect){r.x, r.y, ui_text_width(w->p->u, w->items[i]) + (w->tips ? 42 : 20), r.h};
-        r.x += o[i].w + 2;
-    }
-}
-static int item_at(ui_w *w, float x, float y) { /* tab, tag, rating tile or joined button; -1 for none */
-    ui_rect q[32], r = ui_w_rect(w);
-    if (w->type == W_CHOICE || w->type == W_RATING) {
-        int n = w->type == W_RATING ? 7 : w->nitems, i = (int)((x - r.x) / (r.w / (float)n));
-        return ui_in(r, x, y) && i < n ? i : -1;
-    }
-    if (w->type == W_TABS) ui_tab_rects(w, q);
-    else ui_tag_rects(w, q);
-    for (int i = 0; i < w->nitems; i++)
-        if (ui_in(q[i], x, y)) return i;
-    return -1;
-}
-
-/* list: rows are never created up front, only asked for while visible */
-ui_rect ui_list_body(const ui_w *w) {
-    ui_rect r = ui_w_rect(w);
-    const ui_theme *t = &w->p->u->th;
-    float head = 0;
-    for (int i = 0; i < w->ncols; i++)
-        if (w->cols[i].title && w->cols[i].width >= 0) head = t->row_height;
-    return (ui_rect){r.x + t->line, r.y + (head > 0 ? head : t->line), r.w - t->scrollbar - t->line, r.h - (head > 0 ? head : t->line) - t->line};
-}
-ui_rect ui_list_col(const ui_w *w, int i) {
-    ui_rect r = ui_w_rect(w), b = ui_list_body(w);
-    float fixed = 0, x = b.x;
-    for (int k = 0; k < w->ncols; k++) fixed += fmaxf(0, w->cols[k].width);
-    for (int k = 0;; k++) {
-        float cw = w->cols[k].width != 0 ? fmaxf(0, w->cols[k].width) : fmaxf(20, b.w - fixed);
-        if (k == i) return (ui_rect){x, r.y, cw, b.y - r.y};
-        x += cw;
-    }
-}
-static int col_at(const ui_w *w, float x, float y) {
-    for (int i = 0; w->sortable && i < w->ncols; i++)
-        if (ui_in(ui_list_col(w, i), x, y)) return i;
-    return -1;
-}
-float ui_row_h(const ui_w *w) { return w->row_h > 0 ? w->row_h : w->p->u->th.row_height; }
-static int row_under(const ui_w *w, float y) { return (int)(((double)(y - ui_list_body(w).y) + w->scroll) / (double)ui_row_h(w)); }
-bool ui_list_at(const ui_w *w, float x, float y, int *row, int *col) {
-    if (!ui_in(ui_list_body(w), x, y) || (*row = row_under(w, y)) >= w->rows) return false;
-    for (*col = w->ncols - 1; *col > 0 && (w->cols[*col].width < 0 || x < ui_list_col(w, *col).x);) --*col;
-    return true;
-}
-static double list_max(const ui_w *w) {
-    double v = w->rows * (double)ui_row_h(w) - (double)ui_list_body(w).h;
-    return v > 0 ? v : 0;
-}
-void ui_list_limit(ui_w *w) {
-    double max = list_max(w);
-    if (w->scroll > max) w->scroll = max;
-    if (w->scroll_to > max) w->scroll_to = max;
-}
-float ui_list_max(const ui_w *w) { return (float)list_max(w); }
-ui_rect ui_list_thumb(const ui_w *w) {
-    ui_rect r = ui_w_rect(w), b = ui_list_body(w);
-    float sb = w->p->u->th.scrollbar, track = r.h - 2 * sb;
-    double max = list_max(w);
-    if (max <= 0 || track < 24) return (ui_rect){0};
-    float h = fmaxf(20, (float)((double)track * (double)b.h / (max + (double)b.h)));
-    return (ui_rect){r.x + r.w - sb, r.y + sb + (float)((double)(track - h) * clampd(w->scroll / max, 0, 1)), sb, h};
-}
-void ui_list_show(ui_w *w, int row, double room) {
-    double rh = (double)ui_row_h(w), h = (double)ui_list_body(w).h, y = row * rh;
-    room = clampd(room, 0, (h - rh) / 2 > 0 ? (h - rh) / 2 : 0);
-    if (y < w->scroll_to) w->scroll_to = y - room;
-    if (y + rh > w->scroll_to + h) w->scroll_to = y + rh - h + room;
-    w->scroll_to = clampd(w->scroll_to, 0, list_max(w));
+    return w->cursor != UI_ARROW ? w->cursor : u->hot ? u->hot->kind->cursor : UI_ARROW;
 }
 
 /* ---- menus ---- */
@@ -398,7 +306,7 @@ static void pop_reveal(ui *u) { /* scrolls to what the keyboard is on */
     pop_view v = ui_pop_view(u, in);
     *first = row < v.first ? row : row >= v.first + v.shown ? row - v.shown + 1 : v.first;
 }
-static void drop_open(ui *u, ui_w *w) {
+void ui_drop_open(ui *u, ui_w *w) {
     u->drop = w, u->pop_hot = (int)w->val, u->pop_first[0] = 0;
     pop_reveal(u);
 }
@@ -409,17 +317,13 @@ static void pop_slide(ui *u, int i, float x) {
     float qw = r.w - 2, tw = qw * 0.5f, sx = r.x + 1 + tw + 4, sw = qw - tw - 16;
     *m->num = floorf(m->lo + (float)clampd((double)((x - sx - 4) / (sw - 8)), 0, 1) * (m->hi - m->lo) + 0.5f);
 }
-static void changed(ui_w *w) {
-    w->p->u->dirty = true;
-    ui_event(w->p->u, EV_CHANGE, w);
-}
 static void pop_pick(ui *u, int i) {
     if (u->drop) {
         ui_w *w = u->drop;
         bool diff = (int)w->val != i;
         w->val = i;
         pop_close(u);
-        if (diff) changed(w);
+        if (diff) ui_w_changed(w);
         return;
     }
     menu_item *m = &u->open->it[i];
@@ -501,271 +405,18 @@ void ui_panel_show(ui_panel *p, bool show) {
     u->dirty = true;
 }
 
-/* ---- widgets: made and filled in by im.c ---- */
-ui_w *ui_add(ui_panel *p, ui_w *after, int type, ui_rect r) {
+/* ---- widgets: each kind has its own file in widgets/, here is only what all have in common ---- */
+ui_w *ui_add(ui_panel *p, ui_w *after, const ui_kind *kind, ui_rect r) {
     ui_w *n = calloc(1, sizeof *n);
     if (!n) abort(); /* out of memory while building the window: nothing sensible to show */
-    n->p = p, n->type = type, n->r = r, n->enabled = true;
+    n->p = p, n->kind = kind, n->r = r, n->enabled = true;
     ui_w **at = after ? &after->next : &p->first;
     n->next = *at, *at = n;
     if (!n->next) p->last = n;
     return n;
 }
-void ui_list_rows(ui_w *w, int rows) {
-    w->rows = rows, w->hi = rows > 0 ? rows - 1 : 0;
-    w->val = w->scroll = w->scroll_to = 0;
-    w->p->u->dirty = true;
-}
 
-/* ---- tree ---- */
-bool ui_node_has_kids(const ui_w *w, int i) { return i + 1 < w->nnodes && w->nodes[i + 1].depth > w->nodes[i].depth; }
-static void tree_rows(ui_w *w) {
-    int hide = 1 << 30;
-    w->rows = 0;
-    for (int i = 0; i < w->nnodes; i++) {
-        if (w->nodes[i].depth > hide) continue;
-        hide = w->open[i] ? 1 << 30 : w->nodes[i].depth;
-        w->map[w->rows++] = i;
-    }
-    w->hi = w->rows ? w->rows - 1 : 0;
-}
-void ui_tree_nodes(ui_w *n, const ui_node *nodes, int count) {
-    free(n->map);
-    free(n->open);
-    n->nodes = nodes, n->nnodes = count;
-    n->map = calloc((size_t)count + 1, sizeof *n->map);
-    n->open = calloc((size_t)count + 1, sizeof *n->open);
-    if (!n->map || !n->open) abort();
-    for (int i = 0; i < count; i++) n->open[i] = nodes[i].depth == 0;
-    tree_rows(n);
-    n->val = n->scroll = n->scroll_to = 0;
-    n->p->u->dirty = true;
-}
-int ui_tree_node(const ui_w *w) { return w->rows ? w->map[(int)w->val] : -1; }
-static void tree_flip(ui_w *w, int at) {
-    int node = w->map[at], sel = ui_tree_node(w);
-    w->open[node] = !w->open[node];
-    tree_rows(w);
-    for (int i = 0; i < w->rows && w->map[i] <= sel; i++) w->val = i; /* a hidden selection moves up to its folder */
-    w->p->u->dirty = true;
-    if (ui_tree_node(w) != sel) changed(w);
-}
 double ui_value(const ui_w *w) { return w->val; }
-void ui_set_value(ui_w *w, double v) {
-    w->val = clampd(v, w->lo, w->hi);
-    if (w->type == W_LIST) ui_list_show(w, (int)w->val, 0), w->scroll = w->scroll_to;
-    w->p->u->dirty = true;
-}
-
-/* ---- text box ---- */
-static int lo_sel(const ui_w *w) { return w->anchor < w->caret ? w->anchor : w->caret; }
-static int hi_sel(const ui_w *w) { return w->anchor < w->caret ? w->caret : w->anchor; }
-static void drop_undo(ui_w *w, int from) {
-    for (int i = from; i < w->nundo; i++) free(w->undo[i].s);
-    if (from < w->nundo) w->nundo = from;
-}
-static void remember(ui_w *w) { /* stores the text as it is now at undo_at */
-    if (w->undo_at == UNDO_MAX) {
-        free(w->undo[0].s);
-        memmove(w->undo, w->undo + 1, (UNDO_MAX - 1) * sizeof *w->undo);
-        w->nundo--, w->undo_at--;
-    }
-    drop_undo(w, w->undo_at);
-    WCHAR *s = malloc(((size_t)w->len + 1) * sizeof *s);
-    if (!s) return;
-    if (w->len) memcpy(s, w->buf, (size_t)w->len * sizeof *s);
-    s[w->len] = 0;
-    w->undo[w->undo_at] = (edit_state){s, w->caret};
-    w->nundo = w->undo_at + 1;
-}
-static bool put_text(ui_w *w, const WCHAR *s, int n) {
-    if (n + 1 > w->cap) {
-        WCHAR *b = realloc(w->buf, ((size_t)n + 64) * sizeof *b);
-        if (!b) return false;
-        w->buf = b, w->cap = n + 64;
-    }
-    if (n) memmove(w->buf, s, (size_t)n * sizeof *s);
-    w->buf[n] = 0;
-    w->len = n;
-    return true;
-}
-static void splice(ui_w *w, int a, int b, const WCHAR *s, int n, bool typing) {
-    if (a == b && !n) return;
-    if (!(typing && w->typing && a == b)) {
-        remember(w);
-        if (w->undo_at < w->nundo) w->undo_at++;
-    } else drop_undo(w, w->undo_at);
-    int len = w->len - (b - a) + n;
-    if (len + 1 > w->cap) {
-        WCHAR *nb = realloc(w->buf, ((size_t)len + 64) * sizeof *nb);
-        if (!nb) return;
-        w->buf = nb, w->cap = len + 64;
-    }
-    memmove(w->buf + a + n, w->buf + b, (size_t)(w->len - b) * sizeof *w->buf);
-    if (n) memcpy(w->buf + a, s, (size_t)n * sizeof *s);
-    w->len = len;
-    w->buf[len] = 0;
-    w->caret = w->anchor = a + n;
-    w->typing = typing;
-}
-static void travel(ui_w *w, int dir) {
-    int to = w->undo_at + dir;
-    if (to < 0 || (dir > 0 && to >= w->nundo)) return;
-    if (dir < 0 && w->undo_at == w->nundo) { /* first undo: keep the newest text for redo */
-        int at = w->undo_at;
-        remember(w);
-        if (w->undo_at < at) to--; /* the oldest step fell off */
-        if (to < 0) return;
-    }
-    edit_state *e = &w->undo[to];
-    if (!put_text(w, e->s, (int)wcslen(e->s))) return;
-    w->caret = w->anchor = e->caret < w->len ? e->caret : w->len;
-    w->undo_at = to;
-    w->typing = false;
-}
-static int step(const ui_w *w, int i, int dir) { /* never stops inside a surrogate pair */
-    i += dir;
-    if (i > 0 && i < w->len && IS_LOW_SURROGATE(w->buf[i]) && IS_HIGH_SURROGATE(w->buf[i - 1])) i += dir;
-    return i < 0 ? 0 : i > w->len ? w->len : i;
-}
-static int word(const ui_w *w, int i, int dir) {
-    if (dir < 0) {
-        while (i > 0 && w->buf[i - 1] == ' ') i--;
-        while (i > 0 && w->buf[i - 1] != ' ') i--;
-    } else {
-        while (i < w->len && w->buf[i] != ' ') i++;
-        while (i < w->len && w->buf[i] == ' ') i++;
-    }
-    return i;
-}
-static void follow(ui *u, ui_w *w) { /* scrolls the text so the caret stays in view */
-    float in = ui_w_rect(w).w - 12, x = ui_caret_x(u, w, w->caret + (w->comp ? w->comp_caret : 0));
-    if (x - w->view_x > in - 2) w->view_x = x - in + 2;
-    if (x < w->view_x) w->view_x = fmaxf(0, x - 20);
-    u->caret_on = true, u->blink_t = 0, u->dirty = true;
-}
-static void insert(ui *u, ui_w *w, const WCHAR *s, bool typing) {
-    size_t n = wcslen(s);
-    if (n > 100000) n = 100000;
-    WCHAR *t = malloc((n + 1) * sizeof *t);
-    if (!t) return;
-    int m = 0;
-    for (size_t i = 0; i < n; i++) { /* one line: breaks and tabs become spaces, other control characters go */
-        if (s[i] == '\r' && s[i + 1] == '\n') continue;
-        if (s[i] == '\n' || s[i] == '\r' || s[i] == '\t') t[m++] = ' ';
-        else if (s[i] >= 32 && s[i] != 127) t[m++] = s[i];
-    }
-    if (m) {
-        splice(w, lo_sel(w), hi_sel(w), t, m, typing);
-        follow(u, w);
-        changed(w);
-    }
-    free(t);
-}
-static void to_clipboard(ui *u, const ui_w *w) {
-    int a = lo_sel(w), n = hi_sel(w) - a;
-    if (!n || !OpenClipboard(u->hwnd)) return;
-    EmptyClipboard();
-    HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, ((size_t)n + 1) * sizeof(WCHAR));
-    WCHAR *d = h ? GlobalLock(h) : NULL;
-    if (d) {
-        memcpy(d, w->buf + a, (size_t)n * sizeof *d);
-        d[n] = 0;
-        GlobalUnlock(h);
-        if (!SetClipboardData(CF_UNICODETEXT, h)) GlobalFree(h);
-    }
-    CloseClipboard();
-}
-static void from_clipboard(ui *u, ui_w *w) {
-    if (!OpenClipboard(u->hwnd)) return;
-    HANDLE h = GetClipboardData(CF_UNICODETEXT);
-    const WCHAR *s = h ? GlobalLock(h) : NULL;
-    WCHAR *c = s ? _wcsdup(s) : NULL;
-    if (s) GlobalUnlock(h);
-    CloseClipboard();
-    if (c) insert(u, w, c, false);
-    free(c);
-}
-static bool text_key(ui *u, ui_w *w, int vk, int mods) {
-    bool sh = mods & UI_SHIFT, ct = mods & UI_CTRL;
-    int c = w->caret;
-    if (w->comp) return true; /* the IME owns the keys */
-    switch (vk) {
-    case VK_LEFT: c = ct ? word(w, c, -1) : !sh && w->anchor != c ? lo_sel(w) : step(w, c, -1); break;
-    case VK_RIGHT: c = ct ? word(w, c, 1) : !sh && w->anchor != c ? hi_sel(w) : step(w, c, 1); break;
-    case VK_HOME: c = 0; break;
-    case VK_END: c = w->len; break;
-    case VK_BACK: case VK_DELETE: {
-        int a = lo_sel(w), b = hi_sel(w), d = vk == VK_BACK ? -1 : 1;
-        if (a == b) {
-            int o = ct ? word(w, a, d) : step(w, a, d);
-            if (o < a) a = o;
-            else b = o;
-        }
-        if (a != b) splice(w, a, b, NULL, 0, false), follow(u, w), changed(w);
-        return true;
-    }
-    case 'A': if (!ct) return false; w->anchor = 0, w->caret = w->len, follow(u, w); return true;
-    case 'C': if (!ct) return false; to_clipboard(u, w); return true;
-    case 'X':
-        if (!ct) return false;
-        to_clipboard(u, w);
-        if (w->anchor != w->caret) splice(w, lo_sel(w), hi_sel(w), NULL, 0, false), follow(u, w), changed(w);
-        return true;
-    case 'V': if (!ct) return false; from_clipboard(u, w); return true;
-    case 'Z': if (!ct) return false; travel(w, sh ? 1 : -1), follow(u, w), changed(w); return true;
-    case 'Y': if (!ct) return false; travel(w, 1), follow(u, w), changed(w); return true;
-    default: return false;
-    }
-    w->caret = c, w->typing = false;
-    if (!sh) w->anchor = c;
-    follow(u, w);
-    return true;
-}
-static int text_at(ui *u, ui_w *w, float x) {
-    if (!w->len) return 0;
-    IDWriteTextLayout *l = ui_layout(u, w->buf, w->len, 1e6f);
-    if (!l) return 0;
-    BOOL trail, in;
-    DWRITE_HIT_TEST_METRICS m;
-    IDWriteTextLayout_HitTestPoint(l, (x - ui_w_rect(w).x - 6 + w->view_x) * u->scale, 1, &trail, &in, &m);
-    IUnknown_Release((IUnknown *)l);
-    return (int)(m.textPosition + (trail ? m.length : 0));
-}
-void ui_type(ui *u, const wchar_t *s) {
-    if (u->focus && u->focus->type == W_TEXT && u->focus->enabled) insert(u, u->focus, s, true);
-}
-void ui_compose(ui *u, const wchar_t *s, int caret) {
-    ui_w *w = u->focus;
-    if (!w || w->type != W_TEXT) return;
-    if (*s && w->anchor != w->caret) splice(w, lo_sel(w), hi_sel(w), NULL, 0, false); /* it replaces the selection */
-    free(w->comp);
-    w->comp = *s ? _wcsdup(s) : NULL;
-    int n = w->comp ? (int)wcslen(s) : 0;
-    w->comp_caret = caret < 0 || caret > n ? n : caret;
-    follow(u, w);
-}
-size_t ui_get_text(const ui_w *w, char *buf, size_t cap) {
-    if (w->type != W_TEXT) return (size_t)snprintf(buf, cap, "%s", w->type == W_PARA && w->para ? w->para : w->text);
-    int n = w->len ? WideCharToMultiByte(CP_UTF8, 0, w->buf, w->len, buf, (int)cap - 1, NULL, NULL) : 0;
-    buf[n] = 0;
-    return (size_t)n;
-}
-void ui_set_text(ui_w *w, const char *text) {
-    if (w->type != W_TEXT) snprintf(w->text, sizeof w->text, "%s", text);
-    else {
-        int n = MultiByteToWideChar(CP_UTF8, 0, text, -1, NULL, 0);
-        WCHAR *t = n > 0 ? malloc((size_t)n * sizeof *t) : NULL;
-        if (!t) return;
-        MultiByteToWideChar(CP_UTF8, 0, text, -1, t, n);
-        put_text(w, t, n - 1);
-        free(t);
-        w->caret = w->anchor = w->len, w->view_x = 0, w->typing = false;
-        drop_undo(w, 0);
-        w->undo_at = 0;
-    }
-    w->p->u->dirty = true;
-}
 
 /* ---- input ---- */
 static ui_panel *panel_at(ui *u, float x, float y) {
@@ -779,7 +430,7 @@ static ui_w *widget_at(ui *u, float x, float y) {
     if (!p || p->collapsed) return NULL;
     ui_w *hit = NULL;
     for (ui_w *w = p->first; w; w = w->next)
-        if (((w->type != W_LABEL && w->type != W_PARA) || w->tipped) && !w->hidden && ui_in(ui_w_rect(w), x, y)) hit = w;
+        if ((!w->kind->through || w->tipped) && !w->hidden && ui_in(ui_w_rect(w), x, y)) hit = w;
     return hit;
 }
 static void tip_for(ui *u, char *out, size_t cap) {
@@ -790,12 +441,7 @@ static void tip_for(ui *u, char *out, size_t cap) {
         ui_copy(out, cap, w->tip);
         return;
     }
-    if (w->type == W_ICON || w->type == W_SLIDER || w->type == W_TOGGLE || w->type == W_KNOB || w->type == W_RANGE) ui_copy(out, cap < sizeof w->text ? cap : sizeof w->text, w->text);
-    if (w->type == W_CHOICE) {
-        ui_rect r = ui_w_rect(w);
-        int i = (int)((u->mx - r.x) / (r.w / (float)w->nitems));
-        if (i >= 0 && i < w->nitems) ui_copy(out, cap, w->tips[i]);
-    }
+    if (w->kind->tip) ui_copy(out, cap, w->kind->tip(u, w));
 }
 static void tip_now(ui *u) {
     char tip[sizeof u->tip];
@@ -803,7 +449,7 @@ static void tip_now(ui *u) {
     if (!strcmp(tip, u->tip)) return;
     memcpy(u->tip, tip, sizeof tip);
     u->dirty |= u->tip_on;
-    if (u->tip_on && tip[0] && u->hot == u->tip_w && u->hot->type == W_CUSTOM) return; /* it follows the mouse along a drawing */
+    if (u->tip_on && tip[0] && u->hot == u->tip_w && u->hot->draw) return; /* it follows the mouse along a drawing */
     u->hover_t = fmin(u->hover_t, 0), u->tip_on = false, u->tip_w = u->hot;
 }
 static bool gone(const ui_w *w) { return !w || w->hidden || !w->enabled || !w->p->visible || w->p->collapsed; }
@@ -814,27 +460,8 @@ void ui_frame_done(ui *u) {
     place_bar(u);
     tip_now(u);
 }
-static void slide_range(ui_w *w, float x, int part) {
-    ui_rect r = ui_w_rect(w);
-    double v = w->lo + clampd((double)((x - r.x - 4) / (r.w - 8)), 0, 1) * (w->hi - w->lo), a = w->val, b = w->val2;
-    if (part) w->val2 = v > a ? v : a;
-    else w->val = v < b ? v : b;
-    if (w->val != a || w->val2 != b) changed(w);
-}
-static void set_to(ui_w *w, double v) {
-    v = clampd(v, w->lo, w->hi);
-    if (v != w->val) w->val = v, changed(w);
-}
-static void across(ui_w *w, float x) {
-    ui_rect r = ui_w_rect(w);
-    w->val = clampd((double)((x - r.x) / r.w), 0, 1), changed(w);
-}
-static bool high_half(const ui_w *w, float x) { /* nearer to the range's high handle */
-    ui_rect r = ui_w_rect(w);
-    return x >= r.x + 4 + (float)(((w->val + w->val2) / 2 - w->lo) / (w->hi - w->lo)) * (r.w - 8);
-}
 static bool takes_focus(const ui_w *w) {
-    return w->enabled && !w->hidden && w->type != W_LABEL && w->type != W_PARA && w->type != W_PROGRESS && w->type != W_CUSTOM && w->type != W_TAGS && w->type != W_METER;
+    return w->enabled && !w->hidden && w->kind->key;
 }
 static void focus_on(ui *u, ui_w *w, bool keyboard) {
     if (u->focus && u->focus != w && u->focus->comp) free(u->focus->comp), u->focus->comp = NULL;
@@ -845,50 +472,10 @@ static void focus_on(ui *u, ui_w *w, bool keyboard) {
 void ui_focus(ui_w *w, int bytes) {
     ui *u = w->p->u;
     if (!takes_focus(w)) return;
-    focus_on(u, w, w->type != W_TEXT && w->type != W_LIST); /* a list as if it was clicked: the app keeps its shortcuts */
-    if (w->type != W_TEXT) return;
-    int n = w->len;
-    if (bytes >= 0) { /* in UTF-16 units */
-        char *s = malloc((size_t)w->len * 3 + 1);
-        int len = s ? (int)ui_get_text(w, s, (size_t)w->len * 3 + 1) : 0;
-        n = len && bytes ? MultiByteToWideChar(CP_UTF8, 0, s, bytes < len ? bytes : len, NULL, 0) : 0;
-        free(s);
-    }
-    w->anchor = 0, w->caret = n < w->len ? n : w->len, w->typing = false;
-    follow(u, w);
+    focus_on(u, w, !w->kind->quiet); /* a list as if it was clicked: the app keeps its shortcuts */
+    if (w->kind->focus) w->kind->focus(u, w, bytes);
 }
 void ui_focus_none(ui *u) { if (u->focus) focus_on(u, NULL, false); }
-static void slide(ui_w *w, float x) {
-    ui_rect r = ui_w_rect(w);
-    double v = w->lo + clampd((double)((x - r.x - 4) / (r.w - 8)), 0, 1) * (w->hi - w->lo);
-    if (v != w->val) w->val = v, changed(w);
-}
-static void bump(ui_w *w, double by) {
-    double v = clampd(w->val + by, w->lo, w->hi);
-    if (v != w->val) w->val = v, changed(w);
-}
-static void list_pick(ui_w *w, int r, int did, int col, int mods) {
-    ui *u = w->p->u;
-    if (!w->rows) return;
-    r = r < 0 ? 0 : r >= w->rows ? w->rows - 1 : r;
-    if (!u->im.did_all) ui_list_show(w, r, 0);
-    bool other = r != (int)w->val;
-    u->dirty = true;
-    if (!other && did == UI_ROW_KEY && !w->multi) return; /* already at the end */
-    w->val = r, u->im.did = did, u->im.did_col = col, u->im.did_mods = mods;
-    ui_event(u, other ? EV_CHANGE : EV_ROW, w);
-    u->im.did = UI_ROW_NONE;
-}
-static void list_held(ui *u, ui_w *w) { /* arrows and track repeat while held */
-    double rh = (double)ui_row_h(w), page = (double)ui_list_body(w).h - rh;
-    if (u->part == 2) w->scroll_to -= rh;
-    if (u->part == 3) w->scroll_to += rh;
-    ui_rect t = ui_list_thumb(w);
-    if (u->part == 4 && u->my < t.y) w->scroll_to -= page;
-    if (u->part == 4 && u->my > t.y + t.h) w->scroll_to += page;
-    w->scroll_to = clampd(w->scroll_to, 0, list_max(w));
-    u->dirty = true;
-}
 
 /* A number for whatever lights up under the mouse: while it stays the same, nothing needs redrawing. */
 static uintptr_t hover_spot(ui *u) {
@@ -904,14 +491,7 @@ static uintptr_t hover_spot(ui *u) {
             if (ui_in(ui_title_button(p, i), x, y)) return (uintptr_t)p + (uintptr_t)i + 1;
         return 0;
     }
-    ui_rect r = ui_w_rect(w);
-    int part = 0, row, col;
-    if (w->type == W_CHOICE || w->type == W_RATING || w->type == W_TABS || w->type == W_TAGS) part = item_at(u->hot, x, y) + 1;
-    if (w->type == W_RANGE) part = high_half(w, x);
-    if (w->type == W_NUMBER) part = x < r.x + r.w - 18 ? 0 : y < r.y + r.h / 2 ? 1 : 2;
-    if (w->type == W_LIST)
-        part = ui_list_at(w, x, y, &row, &col) ? 2 + row * w->ncols + col : ui_in(ui_list_thumb(w), x, y);
-    if (w->type == W_LIST && col_at(w, x, y) >= 0) part = -1 - col_at(w, x, y);
+    int part = w->kind->part ? w->kind->part(u, u->hot, x, y) : 0;
     return (uintptr_t)w + (uintptr_t)part * 4096 + 3;
 }
 
@@ -1047,20 +627,11 @@ void ui_mouse_move(ui *u, float x, float y) {
     } else if (u->capture) {
         ui_w *w = u->capture;
         u->hot = widget_at(u, x, y) == w ? w : NULL;
-        if (w->type == W_SLIDER) slide(w, x);
-        if (w->type == W_RANGE) slide_range(w, x, u->part);
         if (w->canvas) {
             float dx = x - u->drag_x, dy = y - u->drag_y;
             u->drag_x = x, u->drag_y = y;
             if (dx != 0 || dy != 0) ui_mouse_event(w, MOUSE_DRAG, dx, dy);
-        } else if (w->type == W_CUSTOM) across(w, x);
-        if (w->type == W_KNOB) set_to(w, u->grab_val + (double)(x - u->drag_x + u->drag_y - y) / 150 * (w->hi - w->lo));
-        if (w->type == W_TEXT) w->caret = text_at(u, w, x), follow(u, w);
-        if (w->type == W_LIST && u->part == 1) {
-            ui_rect r = ui_w_rect(w), t = ui_list_thumb(w);
-            double span = (double)(r.h - 2 * u->th.scrollbar - t.h);
-            if (span > 0) w->scroll = w->scroll_to = clampd((double)(y - u->grab - r.y - u->th.scrollbar) / span, 0, 1) * list_max(w);
-        }
+        } else if (w->kind->drag) w->kind->drag(u, w, x, y);
     } else {
         u->edge = edge_at(u, x, y, &u->edge_p);
         u->hot = u->edge || u->press ? NULL : widget_at(u, x, y);
@@ -1117,7 +688,7 @@ void ui_mouse_down(ui *u, float x, float y, int clicks, int mods) {
         return;
     }
     ui_w *w = widget_at(u, x, y);
-    if (!w || !w->enabled || w->type == W_LABEL || w->type == W_PARA || w->type == W_PROGRESS || w->type == W_METER || (w->type == W_CUSTOM && !w->clickable)) {
+    if (!w || !w->enabled || !(w->kind->press || w->kind->click) || w->inert) {
         focus_on(u, NULL, false);
         u->active = p;
         return;
@@ -1131,69 +702,7 @@ void ui_mouse_down(ui *u, float x, float y, int clicks, int mods) {
     }
     focus_on(u, w, false);
     u->capture = u->hot = w, u->part = 0, u->repeat_t = -0.35;
-    ui_rect r = ui_w_rect(w);
-    switch (w->type) {
-    case W_CHOICE: case W_TABS: case W_RATING: {
-        int i = item_at(w, x, y);
-        if (i >= 0) set_to(w, i + w->lo);
-        break;
-    }
-    case W_CUSTOM: across(w, x); break;
-    case W_RANGE:
-        u->part = high_half(w, x);
-        slide_range(w, x, u->part);
-        break;
-    case W_KNOB:
-        if (clicks == 2) set_to(w, w->step);
-        u->drag_x = x, u->drag_y = y, u->grab_val = w->val;
-        break;
-    case W_DROP: drop_open(u, w), u->capture = NULL; break;
-    case W_NUMBER:
-        u->part = x < r.x + r.w - 18 ? -1 : y < r.y + r.h / 2 ? 0 : 1;
-        if (u->part >= 0) bump(w, u->part ? -w->step : w->step);
-        break;
-    case W_SLIDER: slide(w, x); break;
-    case W_TEXT:
-        w->caret = text_at(u, w, x), w->typing = false;
-        if (!(mods & UI_SHIFT)) w->anchor = w->caret;
-        if (clicks == 2) w->anchor = word(w, w->caret < w->len ? w->caret + 1 : w->len, -1), w->caret = word(w, w->anchor, 1), u->capture = NULL;
-        while (clicks == 2 && w->caret > w->anchor && w->buf[w->caret - 1] == ' ') w->caret--;
-        if (clicks == 3) w->anchor = 0, w->caret = w->len, u->capture = NULL;
-        follow(u, w);
-        break;
-    case W_TAGS: {
-        int i = item_at(w, x, y);
-        if (i >= 0) w->val = i == (int)w->val ? -1 : i, changed(w);
-        break;
-    }
-    case W_LIST: {
-        ui_rect b = ui_list_body(w), t = ui_list_thumb(w);
-        float sb = u->th.scrollbar;
-        u->part = 0;
-        if (ui_in(b, x, y)) {
-            int i, c;
-            if (!ui_list_at(w, x, y, &i, &c)) break;
-            if (w->nodes && ui_node_has_kids(w, w->map[i])) { /* its arrow, or a double click anywhere */
-                float ax = b.x + 4 + 16 * (float)w->nodes[w->map[i]].depth;
-                if (clicks == 2 || (x >= ax && x < ax + 16)) {
-                    tree_flip(w, i);
-                    break;
-                }
-            }
-            list_pick(w, i, clicks == 2 ? UI_ROW_DOUBLE : UI_ROW_CLICK, c, mods);
-        } else if (col_at(w, x, y) >= 0) {
-            int c = col_at(w, x, y);
-            w->sort_desc = c == w->sort_col && !w->sort_desc, w->sort_col = c;
-            ui_event(u, EV_SORT, w);
-        } else if (x >= r.x + r.w - sb) {
-            if (ui_in(t, x, y)) u->part = 1, u->grab = y - t.y;
-            else u->part = y < r.y + sb ? 2 : y >= r.y + r.h - sb ? 3 : 4;
-            list_held(u, w);
-        }
-        break;
-    }
-    default: break;
-    }
+    if (w->kind->press) w->kind->press(u, w, x, y, clicks, mods);
     u->dirty = true;
 }
 
@@ -1208,10 +717,7 @@ void ui_mouse_up(ui *u, float x, float y) {
     u->capture = NULL;
     u->hover_t = 0;
     if (w && w->canvas) ui_mouse_event(w, MOUSE_UP, 0, 0), w = NULL;
-    if (w && widget_at(u, x, y) == w) {
-        if (w->type == W_CHECK || w->type == W_TOGGLE) w->val = !w->val;
-        if (w->type == W_CHECK || w->type == W_TOGGLE || w->type == W_ICON) changed(w);
-    }
+    if (w && w->kind->click && widget_at(u, x, y) == w) w->kind->click(w);
     ui_mouse_move(u, x, y);
     u->dirty = true;
 }
@@ -1229,11 +735,7 @@ void ui_mouse_right(ui *u, float x, float y) {
     if (!(w->p->flags & UI_NO_TITLE)) raise_panel(u, w->p);
     focus_on(u, w->canvas ? NULL : w, false);
     if (w->canvas) ui_mouse_event(w, MOUSE_RIGHT, 0, 0); /* a frame first, so the menu can suit what was clicked */
-    if (w->type == W_LIST) {
-        int i, c;
-        if (!ui_list_at(w, x, y, &i, &c)) return;
-        list_pick(w, i, UI_ROW_RIGHT, c, 0);
-    }
+    if (w->kind->right && !w->kind->right(u, w, x, y)) return;
     if (w->hidden || !w->menu || !w->menu->n || (ui_modal(u) && ui_modal(u) != w->p)) return;
     open_popup(u, w, x, y);
 }
@@ -1273,12 +775,7 @@ void ui_wheel(ui *u, float notches) {
     }
     if (u->open || u->drop || !w || !w->enabled) return;
     if (w->canvas) ui_mouse_event(w, MOUSE_WHEEL, 0, notches);
-    if (w->type == W_LIST) {
-        w->scroll_to = clampd(w->scroll_to - (double)(notches * 3 * u->th.row_height), 0, list_max(w));
-        u->dirty = true;
-    }
-    if (w->type == W_NUMBER) bump(w, (double)notches * w->step);
-    if (w->type == W_KNOB) bump(w, (double)notches * (w->hi - w->lo) / 50);
+    if (w->kind->wheel) w->kind->wheel(u, w, notches);
 }
 
 static void tab(ui *u, int dir) {
@@ -1354,69 +851,15 @@ bool ui_key(ui *u, int vk, int mods) {
     ui_w *w = u->focus;
     if (vk == VK_TAB && !(w && w->comp)) return tab(u, mods & UI_SHIFT ? -1 : 1), true;
     if (!w || !w->enabled) return false;
-    if (w->type == W_TEXT) return text_key(u, w, vk, mods);
+    if (w->kind->types) return w->kind->key(u, w, vk, mods);
     if (w->menu && w->menu->n && (vk == VK_APPS || (vk == VK_F10 && mods & UI_SHIFT))) {
         ui_rect r = ui_w_rect(w);
-        if (w->type == W_LIST) {
-            if (!w->rows) return true;
-            r = ui_list_body(w), r.y += (float)((w->val + 1) * (double)ui_row_h(w) - w->scroll), r.h = 0;
-        }
+        if (w->kind->menu_at && !w->kind->menu_at(w, &r)) return true;
         open_popup(u, w, r.x + 20, r.y + r.h);
         return true;
     }
     u->focus_ring = true;
-    bool go = vk == VK_SPACE || vk == VK_RETURN;
-    int d = vk == VK_RIGHT || vk == VK_DOWN ? 1 : vk == VK_LEFT || vk == VK_UP ? -1 : 0;
-    switch (w->type) {
-    case W_CHECK: case W_TOGGLE: if (go) w->val = !w->val, changed(w); return go;
-    case W_ICON: if (go) changed(w); return go;
-    case W_CHOICE: case W_TABS: case W_RATING: if (d) bump(w, d); return d != 0;
-    case W_RANGE: { /* arrows move the low handle, with Shift the high one */
-        double by = d * (w->hi - w->lo) / 100, a = w->val, b = w->val2;
-        if (mods & UI_SHIFT) w->val2 = clampd(b + by, a, w->hi);
-        else w->val = clampd(a + by, w->lo, b);
-        if (w->val != a || w->val2 != b) changed(w);
-        return d != 0;
-    }
-    case W_DROP:
-        if (go) drop_open(u, w);
-        else if (d) bump(w, d);
-        return go || d;
-    case W_NUMBER: if (d) bump(w, vk == VK_UP || vk == VK_RIGHT ? w->step : -w->step); return d != 0;
-    case W_SLIDER: case W_KNOB:
-        if (vk == VK_UP || vk == VK_DOWN) d = -d;
-        if (d) bump(w, d * (w->hi - w->lo) / 100);
-        return d != 0;
-    case W_LIST: {
-        if (w->nodes && w->rows && (vk == VK_LEFT || vk == VK_RIGHT || go)) {
-            int n = ui_tree_node(w), i = (int)w->val;
-            if (ui_node_has_kids(w, n) && (go || w->open[n] == (vk == VK_LEFT))) tree_flip(w, i);
-            else if (vk == VK_LEFT && w->nodes[n].depth > 0) { /* already closed: go to the folder it is in */
-                while (i > 0 && w->nodes[w->map[i]].depth >= w->nodes[n].depth) i--;
-                list_pick(w, i, UI_ROW_KEY, -1, mods);
-            } else if (vk == VK_RETURN) list_pick(w, i, UI_ROW_ENTER, -1, mods);
-            return true;
-        }
-        if (vk == VK_RETURN && w->rows) return list_pick(w, (int)w->val, UI_ROW_ENTER, -1, mods), true;
-        if (w->multi && w->rows && vk == 'A' && mods & UI_CTRL) {
-            u->im.did_all = true;
-            list_pick(w, (int)w->val, UI_ROW_KEY, -1, mods);
-            return u->im.did_all = false, true;
-        }
-        int r = (int)w->val, page = (int)(ui_list_body(w).h / ui_row_h(w)) - 1;
-        page = page < 1 ? 1 : page;
-        if (vk == VK_UP) r--;
-        else if (vk == VK_DOWN) r++;
-        else if (vk == VK_PRIOR) r -= page;
-        else if (vk == VK_NEXT) r += page;
-        else if (vk == VK_HOME) r = 0;
-        else if (vk == VK_END) r = w->rows - 1;
-        else return false;
-        list_pick(w, r, UI_ROW_KEY, -1, mods);
-        return true;
-    }
-    default: return false;
-    }
+    return w->kind->key && w->kind->key(u, w, vk, mods);
 }
 
 void ui_set_fullscreen(ui *u, bool on) {
@@ -1435,7 +878,7 @@ bool ui_close(ui *u) {
 bool ui_list_moving(const ui *u) {
     for (int i = 0; i < u->npanels; i++)
         for (const ui_w *w = u->panels[i]->first; w; w = w->next)
-            if (w->type == W_LIST && w->scroll != w->scroll_to) return true;
+            if (w->scroll != w->scroll_to) return true;
     return false;
 }
 #define BLINK 0.53
@@ -1449,9 +892,9 @@ double ui_next_tick(const ui *u) {
     if (atomic_load((atomic_bool *)&u->im.wake) || atomic_load((atomic_bool *)&u->im.news)) return soon;
     for (int i = 0; i < u->npanels; i++)
         for (const ui_w *w = u->panels[i]->first; w; w = w->next)
-            if (w->type == W_METER && w->val2 != w->val) return soon;
+            if (w->kind->moves && w->kind->moves(w)) return soon;
     if (u->im.fn && u->im.due > 0) t = fmin(t, u->im.due - u->im.time);
-    if (u->focus && u->focus->type == W_TEXT) t = fmin(t, BLINK - u->blink_t);
+    if (u->focus && u->focus->kind->types) t = fmin(t, BLINK - u->blink_t);
     if (u->tip[0] && !u->tip_on) t = fmin(t, TIP_AFTER - u->hover_t);
     if (u->look_t > 0) t = fmin(t, LOOK_EVERY - u->watch_t);
     return t < 1e6 ? fmax(t, 0) : -1;
@@ -1470,33 +913,22 @@ void ui_tick(ui *u, double s) {
         if (u->im.wake_t > 0.1) ui_frame_now(u); /* minimized, again */
     }
     u->blink_t += s, u->hover_t += s, u->watch_t += s, u->look_t -= s;
-    if (u->focus && u->focus->type == W_TEXT && u->blink_t > BLINK) u->blink_t = 0, u->caret_on = !u->caret_on, u->dirty = true;
+    if (u->focus && u->focus->kind->types && u->blink_t > BLINK) u->blink_t = 0, u->caret_on = !u->caret_on, u->dirty = true;
     if (u->tip[0] && !u->tip_on && u->hover_t > TIP_AFTER) u->tip_on = true, u->dirty = true;
     if (u->capture) {
         u->repeat_t += s;
         while (u->capture && u->repeat_t > 0) { /* the app may take the widget away as it changes */
             u->repeat_t -= 0.05;
-            if (u->capture->type == W_LIST && u->part >= 2) list_held(u, u->capture);
-            else if (u->capture->type == W_NUMBER && u->part >= 0) bump(u->capture, u->part ? -u->capture->step : u->capture->step);
+            if (u->capture->kind->held) u->capture->kind->held(u, u->capture);
         }
     }
     for (int i = 0; i < u->npanels; i++)
-        for (ui_w *w = u->panels[i]->first; w; w = w->next) {
-            if (w->type == W_METER && w->val2 != w->val) {
-                w->val2 = w->val > w->val2 ? w->val : fmax(w->val, w->val2 - s * 0.5);
-                u->dirty = true;
-            }
-            if (w->type != W_LIST) continue;
-            double max = list_max(w);
-            if (w->scroll_to > max) w->scroll_to = max, u->dirty = true;
-            double d = w->scroll_to - w->scroll;
-            if (d == 0) continue;
-            w->scroll = fabs(d) < 0.5 ? w->scroll_to : w->scroll + d * (1 - exp(-s * 22));
-            u->dirty = true;
-        }
+        for (ui_w *w = u->panels[i]->first; w; w = w->next)
+            if (w->kind->tick) w->kind->tick(u, w, s);
     if (u->watch_t > LOOK_EVERY) {
         u->watch_t = 0;
         if (ui_file_changed(&u->wtheme)) ui_theme_load(&u->th, u->wtheme.path), u->dirty = true;
+        ui_themes_look(u);
         if (ui_file_changed(&u->wlayout)) ui_layout_load(u, NULL), u->dirty = true;
         /* a folder's own time misses edits inside a file, so check every icon in use */
         static FILETIME seen[64];

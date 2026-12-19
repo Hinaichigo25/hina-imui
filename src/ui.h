@@ -34,7 +34,7 @@ typedef struct ui_rect { float x, y, w, h; } ui_rect;
     X(star) X(star_alt) X(texture) X(guide) X(icon_light) X(icon_dark) \
     X(red) X(orange) X(yellow) X(green) X(cyan) X(blue) X(violet) /* the rainbow, loud to quiet */
 #define UI_SIZES(X) \
-    X(font_size, 18, 8, 64) X(row_height, 20, 10, 80) X(title_height, 18, 10, 64) X(line, 1, 1, 6) \
+    X(font_size, 11, 8, 64) X(row_height, 20, 10, 80) X(title_height, 18, 10, 64) X(line, 1, 1, 6) \
     X(icon_shade, 70, 0, 100) X(rainbow_steps, 10, 0, 64) X(grid, 6, 1, 64) X(gap, 24, 0, 64) X(frame, 5, 0, 24) X(button, 32, 16, 96) X(icon, 24, 8, 96) X(scrollbar, 14, 8, 40) X(shadow, 0, 0, 16)
 
 typedef enum ui_color {
@@ -75,8 +75,9 @@ const char *ui_beside_exe(const char *name, char *buf, size_t cap);
 ui *ui_create(const char *font_dir, const char *icon_dir); /* NULL: the fonts are not there */
 void ui_destroy(ui *u);
 ui_theme *ui_get_theme(ui *u);
-void ui_use_theme_file(ui *u, const char *path);  /* loads now, then watches it */
+void ui_use_theme_file(ui *u, const char *path);  /* loads now, then watches it. What is not in the file is as in the dark theme */
 void ui_use_theme(ui *u, const char *name);       /* "dark", "tan" or your own: ui/themes/<name>.ini next to the exe */
+const char *ui_used_theme(const ui *u);           /* the name of the one in use, as ui_use_theme takes it: to remember it */
 void ui_use_layout_file(ui *u, const char *path); /* call after im_start, which makes the panels */
 bool ui_save_layout(ui *u);
 bool ui_save_theme(ui *u);

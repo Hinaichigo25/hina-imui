@@ -219,6 +219,7 @@ bool im_tick(ui *u, const char *text, bool on);
 void im_tick_panel(ui *u, const char *id, const char *text); /* ticked while that panel is open; opens and closes it */
 void im_menu_line(ui *u);
 void im_menu_slider(ui *u, const char *text, float *value, float lo, float hi);
+bool im_menu_themes(ui *u); /* a tick for each theme in the folder of the one in use; picking one changes to it. True then */
 void im_submenu(ui *u, const char *text, const char *icon); /* the items up to im_submenu_end are in it. Not inside another */
 void im_submenu_end(ui *u);
 

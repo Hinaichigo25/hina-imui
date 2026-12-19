@@ -25,11 +25,14 @@ typedef struct IDWriteInlineObject IDWriteInlineObject;
 typedef struct IDWriteTextFormat IDWriteTextFormat;
 typedef struct IDWriteTextFormat1 IDWriteTextFormat1;
 typedef struct IDWriteTextLayout IDWriteTextLayout;
+typedef struct IDWriteTypography IDWriteTypography;
 
 enum { DWRITE_FACTORY_TYPE_SHARED = 0, DWRITE_FONT_WEIGHT_NORMAL = 400, DWRITE_FONT_STYLE_NORMAL = 0, DWRITE_FONT_STRETCH_NORMAL = 5,
        DWRITE_TRIMMING_GRANULARITY_CHARACTER = 1, DWRITE_WORD_WRAPPING_WRAP = 0, DWRITE_WORD_WRAPPING_NO_WRAP = 1, DWRITE_LINE_SPACING_METHOD_UNIFORM = 1,
        DWRITE_TEXT_ALIGNMENT_TRAILING = 1, DWRITE_TEXT_ALIGNMENT_CENTER = 2 };
 typedef struct DWRITE_UNICODE_RANGE { UINT32 first, last; } DWRITE_UNICODE_RANGE;
+typedef struct DWRITE_TEXT_RANGE { UINT32 startPosition, length; } DWRITE_TEXT_RANGE;
+typedef struct DWRITE_FONT_FEATURE { UINT32 nameTag, parameter; } DWRITE_FONT_FEATURE;
 typedef struct DWRITE_TRIMMING { int granularity; UINT32 delimiter, delimiterCount; } DWRITE_TRIMMING;
 typedef struct DWRITE_TEXT_METRICS {
     FLOAT left, top, width, widthIncludingTrailingWhitespace, height, layoutWidth, layoutHeight;
@@ -59,6 +62,8 @@ CALL(HRESULT, IDWriteFactory5_CreateFontFileReference, 7, (IDWriteFactory5 *self
 CALL(HRESULT, IDWriteFactory5_CreateTextFormat, 15, (IDWriteFactory5 *self, const WCHAR *family, IDWriteFontCollection *from,
       int weight, int style, int stretch, FLOAT size, const WCHAR *locale, IDWriteTextFormat **out), (self, family, from,
       weight, style, stretch, size, locale, out))
+CALL(HRESULT, IDWriteFactory5_CreateTypography, 16, (IDWriteFactory5 *self, IDWriteTypography **out), (self, out))
+CALL(HRESULT, IDWriteTypography_AddFontFeature, 3, (IDWriteTypography *self, DWRITE_FONT_FEATURE f), (self, f))
 CALL(HRESULT, IDWriteFactory5_CreateTextLayout, 18, (IDWriteFactory5 *self, const WCHAR *s, UINT32 n, IDWriteTextFormat *f,
       FLOAT w, FLOAT h, IDWriteTextLayout **out), (self, s, n, f, w, h, out))
 CALL(HRESULT, IDWriteFactory5_CreateEllipsisTrimmingSign, 20, (IDWriteFactory5 *self, IDWriteTextFormat *f,
@@ -86,6 +91,8 @@ CALL(HRESULT, IDWriteTextFormat1_SetFontFallback, 34, (IDWriteTextFormat1 *self,
 CALL(HRESULT, IDWriteTextLayout_SetTextAlignment, 3, (IDWriteTextLayout *self, int how), (self, how))
 CALL(HRESULT, IDWriteTextLayout_SetTrimming, 9, (IDWriteTextLayout *self, const DWRITE_TRIMMING *how,
       IDWriteInlineObject *sign), (self, how, sign))
+CALL(HRESULT, IDWriteTextLayout_SetTypography, 40, (IDWriteTextLayout *self, IDWriteTypography *t, DWRITE_TEXT_RANGE where),
+      (self, t, where))
 CALL(HRESULT, IDWriteTextLayout_GetMetrics, 60, (IDWriteTextLayout *self, DWRITE_TEXT_METRICS *out), (self, out))
 CALL(HRESULT, IDWriteTextLayout_HitTestPoint, 64, (IDWriteTextLayout *self, FLOAT x, FLOAT y, BOOL *trailing, BOOL *inside,
       DWRITE_HIT_TEST_METRICS *out), (self, x, y, trailing, inside, out))

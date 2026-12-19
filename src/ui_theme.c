@@ -221,6 +221,78 @@ static bool rewrite(const char *path, value_fn get, const void *ctx) {
 static bool theme_get(const void *t, const char *k, char *out, size_t cap) { return get_value(t, k, out, cap); }
 bool ui_theme_save(const ui_theme *t, const char *path) { return rewrite(path, theme_get, t); }
 
+/* ---- the themes there are: every .ini in the folder of the one in use ---- */
+static const char *file_of(const char *path) {
+    const char *a = strrchr(path, '/'), *b = strrchr(path, '\\'), *end = a > b ? a : b;
+    return end ? end + 1 : path;
+}
+const char *ui_used_theme(const ui *u) {
+    static char name[64];
+    ui_copy(name, sizeof name, file_of(u->wtheme.path));
+    char *dot = strrchr(name, '.');
+    if (dot) *dot = 0;
+    return name;
+}
+const char *ui_theme_path(const ui *u, const char *name, char *buf, size_t cap) {
+    snprintf(buf, cap, "%.*s%s.ini", (int)(file_of(u->wtheme.path) - u->wtheme.path), u->wtheme.path, name);
+    return buf;
+}
+static void name_of(const char *path, char *name, size_t cap) { /* stays as it is if the file has none */
+    char *s = ui_read_file(path, NULL);
+    for (const char *p = s; p && *p;) {
+        size_t n = strcspn(p, "\r\n");
+        char k[32], v[64];
+        if (split(p, n, k, sizeof k, v, sizeof v) && !strcmp(k, "name")) {
+            ui_copy(name, cap, v);
+            break;
+        }
+        p += n, p += strspn(p, "\r\n");
+    }
+    free(s);
+}
+static int by_name(const void *a, const void *b) {
+    const struct theme_file *x = a, *y = b;
+    int d = _stricmp(x->name, y->name);
+    return d ? d : _stricmp(x->file, y->file);
+}
+void ui_themes_find(ui *u) {
+    char path[PATH_CAP];
+    WCHAR w[PATH_CAP];
+    WIN32_FIND_DATAW f;
+    ui_theme_path(u, "", path, sizeof path);
+    *(char *)file_of(path) = 0; /* the folder, with its slash */
+    bool same = !strcmp(path, u->wthemes.path);
+    if (same && u->themes_known) return;
+    if (!same) ui_watch_file(&u->wthemes, path);
+    u->themes_known = true, u->nthemes = 0, u->dirty = true;
+    ui_theme_path(u, "*", path, sizeof path);
+    HANDLE h = ui_wide(path, w, PATH_CAP) ? FindFirstFileW(w, &f) : INVALID_HANDLE_VALUE;
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        struct theme_file *t = &u->themes[u->nthemes];
+        size_t n = wcslen(f.cFileName);
+        if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY || n < 5 || _wcsicmp(f.cFileName + n - 4, L".ini")) continue;
+        f.cFileName[n - 4] = 0;
+        if (!WideCharToMultiByte(CP_UTF8, 0, f.cFileName, -1, t->file, sizeof t->file, NULL, NULL)) continue; /* too long a name */
+        ui_copy(t->name, sizeof t->name, t->file);
+        name_of(ui_theme_path(u, t->file, path, sizeof path), t->name, sizeof t->name);
+        t->t = f.ftLastWriteTime;
+        u->nthemes++;
+    } while (u->nthemes < (int)(sizeof u->themes / sizeof *u->themes) && FindNextFileW(h, &f));
+    FindClose(h);
+    qsort(u->themes, (size_t)u->nthemes, sizeof *u->themes, by_name);
+}
+void ui_themes_look(ui *u) {
+    if (!u->themes_known) return;
+    bool old = ui_file_changed(&u->wthemes);
+    for (int i = 0; i < u->nthemes && !old; i++) { /* the folder's own time misses edits inside a file */
+        char path[PATH_CAP];
+        FILETIME t;
+        old = !ui_file_time(ui_theme_path(u, u->themes[i].file, path, sizeof path), &t) || CompareFileTime(&t, &u->themes[i].t);
+    }
+    if (old) u->themes_known = false, u->dirty = true;
+}
+
 /* ---- layout ---- */
 static const struct { const char *name; int flag; } sticks[] = {
     {"right", UI_STICK_RIGHT}, {"bottom", UI_STICK_BOTTOM}, {"grow-x", UI_GROW_X}, {"grow-y", UI_GROW_Y}};

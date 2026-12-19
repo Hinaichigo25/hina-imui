@@ -163,8 +163,8 @@ The whole program: [step4.c](tutorial/step4.c)
 
 ## 5. Menus and themes
 
-A menu works like everything else: you say what is in it, and `im_item` and `im_tick` are true when picked. Add `bool tan;`
-to the struct, and call `menus(u, data);` at the end of `frame`:
+A menu works like everything else: you say what is in it, and `im_item` is true when picked. Call `menus(u, data);` at the
+end of `frame`:
 
 ```c
 static void menus(ui *u, app *a) {
@@ -173,22 +173,22 @@ static void menus(ui *u, app *a) {
     if (im_item(u, "Clear rolls", "trash")) a->count = a->last = 0;
     im_menu(u, "View");
     im_tick_panel(u, "rolls", "Rolls");
-    if (im_tick(u, "Tan theme", a->tan)) {
-        a->tan = !a->tan;
-        ui_use_theme(u, a->tan ? "tan" : "dark");
-    }
+    im_menu_line(u);
+    im_menu_themes(u);
 }
 ```
 
-<img src="tutorial/step5.png" width="576" alt="The View menu is open, with a tick for the Rolls panel and the tan theme">
+<img src="tutorial/step5.png" width="576" alt="The View menu is open, with ticks for the Rolls panel and the two themes">
 
 The whole program: [step5.c](tutorial/step5.c)
 
-`im_tick_panel` brings the Rolls panel back after it was closed.
+`im_tick_panel` brings the Rolls panel back after it was closed. `im_menu_themes` lists every theme in the `ui/themes` folder,
+so one you [make yourself](themes.md) shows up there too.
 
 ## Where to go from here
 
 - [Widgets](widgets.md): all of them, with pictures and code.
 - [Slow work](slow_work.md): keeping the window alive while something takes long.
+- [Themes](themes.md): making your own.
 - [Changing the look](../DESIGN.md#changing-the-look): colors, sizes and icons, also while the app runs.
 - [demo.c](../demo/demo.c): a bigger app that uses nearly everything.

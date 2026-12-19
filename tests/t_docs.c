@@ -77,7 +77,7 @@ static int dead_links(const char *page, const char *dir) {
 }
 
 CTEST_SUITE("docs") {
-    char *widgets = slurp("docs/widgets.md"), *tutorial = slurp("docs/tutorial.md"), *slow = slurp("docs/slow_work.md"), *im = slurp("src/im.h");
+    char *widgets = slurp("docs/widgets.md"), *tutorial = slurp("docs/tutorial.md"), *slow = slurp("docs/slow_work.md"), *themes = slurp("docs/themes.md"), *im = slurp("src/im.h");
     CTEST("the code in widgets.md is compiled") {
         char *c = slurp("docs/widgets.c");
         CHECK(widgets && c);
@@ -120,6 +120,22 @@ CTEST_SUITE("docs") {
         CHECK_EQ_INT(missing_code(slow, flat(c, strlen(c)), &n), 0);
         CHECK(n >= 4);
     }
+    CTEST("every line of a theme is explained in themes.md") {
+        char *ini = slurp("ui/themes/dark.ini");
+        int n = 0;
+        CHECK(ini && themes);
+        for (const char *p = ini; p && themes && *p;) {
+            size_t len = strcspn(p, "\n"), key = strspn(p, "abcdefghijklmnopqrstuvwxyz_");
+            char name[64];
+            if (key && p[key + strspn(p + key, " ")] == '=') {
+                snprintf(name, sizeof name, "`%.*s`", (int)key, p), n++;
+                CHECK(strstr(themes, name) != NULL);
+                if (!strstr(themes, name)) printf("  %s is not in docs/themes.md\n", name);
+            }
+            p += len, p += *p == '\n';
+        }
+        CHECK(n > 40);
+    }
     CTEST("every function in im.h is explained") {
         CHECK(im && widgets);
         if (!im || !widgets) return;
@@ -141,8 +157,8 @@ CTEST_SUITE("docs") {
     CTEST("links and pictures exist") {
         char *readme = slurp("README.md"), *design = slurp("DESIGN.md");
         CHECK(readme && design && widgets && tutorial && slow);
-        if (!readme || !design || !widgets || !tutorial || !slow) return;
-        CHECK_EQ_INT(dead_links(readme, "") + dead_links(design, "") + dead_links(widgets, "docs/") + dead_links(tutorial, "docs/") + dead_links(slow, "docs/"), 0);
+        if (!readme || !design || !widgets || !tutorial || !slow || !themes) return;
+        CHECK_EQ_INT(dead_links(readme, "") + dead_links(design, "") + dead_links(widgets, "docs/") + dead_links(tutorial, "docs/") + dead_links(slow, "docs/") + dead_links(themes, "docs/"), 0);
         CHECK_EQ_INT(dead_links("[x](no_such_file.c)", ""), 1);
     }
 }

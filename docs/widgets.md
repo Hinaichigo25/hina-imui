@@ -377,7 +377,7 @@ im_menu_line(u);
 im_menu_slider(u, "Stars", &ui_get_theme(u)->brightness, 0, 100);
 ```
 
-Not in a panel. An app needs a title from `ui_set_title` for its menu bar. `im_item` is true when picked. `im_tick` too, but you change the value yourself. `im_menu_slider` uses a `float`. `im_tick_panel(u, "sound", "Sound")` is a tick that opens and closes the panel with that id.
+Not in a panel. An app needs a title from `ui_set_title` for its menu bar. `im_item` is true when picked. `im_tick` too, but you change the value yourself. `im_menu_slider` uses a `float`. `im_tick_panel(u, "sound", "Sound")` is a tick that opens and closes the panel with that id. `im_menu_themes(u)` lists every [theme](themes.md) in the folder, and changes to the one picked.
 
 ### Submenu, gray items, shortcuts
 
@@ -659,6 +659,7 @@ Its icon is the first one in your exe's resources.
 | `im_run` | The whole program: the window's title, width and height, your frame function and your data |
 | `im_start` | For an app that does the steps of `im_run` itself: says which function is your UI, before `ui_run` |
 | `ui_use_theme` | Changes the theme: "dark", "tan" or the name of your own file in `ui/themes` |
+| `ui_used_theme` | The name of the theme in use: save it, and give it to `ui_use_theme` at the next start |
 | `im_again` | Something is moving: run another frame soon |
 | `im_job_start`, `im_job_done`, `im_job_progress`, `im_job_stop`, `im_job_stopping`, `im_job_report` | Slow work on another thread: [slow work](slow_work.md) |
 | `im_wake` | From a thread of your own: run a frame soon |

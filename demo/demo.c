@@ -42,7 +42,7 @@ typedef struct demo {
     im_job *search;
     double searched; /* 0..1 */
     /* theme editor */
-    int theme, color;
+    int color;
     ui_rgb edited; /* the color hsl and hex were worked out from */
     double hsl[3];
     char hex[16];
@@ -62,7 +62,11 @@ static const char *files(const char *name) { /* full path of something in the ui
     snprintf(b, sizeof own[0], "%s%s", IMUI_FILES, name + 2);
     return strcmp(name, "ui/layout.ini") ? b : IMUI_LAYOUT;
 }
-static const char *const theme_files[] = {"ui/themes/dark.ini", "ui/themes/tan.ini"};
+static const char *theme_file(const char *theme) {
+    char name[96];
+    snprintf(name, sizeof name, "ui/themes/%.64s.ini", theme);
+    return files(name);
+}
 
 static void say(demo *d, const char *s) { snprintf(d->note, sizeof d->note, "%s", s); }
 
@@ -201,13 +205,6 @@ static void run(demo *d, double seconds) { /* what goes on by itself */
 }
 static void save_layout(demo *d) { say(d, ui_save_layout(d->u) ? "Layout saved to layout.ini." : "Could not write layout.ini."); }
 static void save_theme(demo *d) { say(d, ui_save_theme(d->u) ? "Theme saved to its file." : "Could not write the theme file."); }
-static void use_theme(demo *d, int theme, const char *note) {
-    ui_background keep = ui_get_theme(d->u)->background; /* the chosen background stays when the theme changes */
-    d->theme = theme;
-    ui_use_theme_file(d->u, files(theme_files[theme]));
-    ui_get_theme(d->u)->background = keep;
-    say(d, note);
-}
 
 /* ---- custom drawing ---- */
 static void draw_map(ui *u, ui_rect r, void *ud) {
@@ -385,7 +382,7 @@ static void theme_colors(ui *u, demo *d) {
     if (im_icon_button(u, im_at(244, 273), "save", "Save theme")) save_theme(d);
     im_stick(u, UI_STICK_BOTTOM | UI_STICK_RIGHT);
     if (im_icon_button(u, im_at(282, 273), "undo", "Back to the saved theme"))
-        ui_use_theme_file(u, files(theme_files[d->theme])), say(d, "Back to the saved theme.");
+        ui_use_theme_file(u, theme_file(ui_used_theme(u))), say(d, "Back to the saved theme.");
 }
 static void map(ui *u, demo *d) {
     if (!im_panel(u, "map", "Map", 324, 228, UI_TITLE_BUTTONS, 0xff6b8b)) return;
@@ -437,8 +434,10 @@ static void menus(ui *u, demo *d) {
     if (im_item(u, "Save theme", NULL)) save_theme(d);
     if (im_item(u, "Save layout", NULL)) save_layout(d);
     im_menu(u, "View");
-    if (im_tick(u, "Dark theme", d->theme == 0)) use_theme(d, 0, "Dark theme.");
-    if (im_tick(u, "Tan theme", d->theme == 1)) use_theme(d, 1, "Tan theme.");
+    im_submenu(u, "Theme", "palette");
+    ui_background keep = t->background;
+    if (im_menu_themes(u)) t->background = keep, say(d, "Theme changed."); /* the chosen background stays */
+    im_submenu_end(u);
     im_menu_line(u);
     if (im_tick(u, "Lock windows", d->locked)) ui_set_locked(u, d->locked = !d->locked);
     im_menu(u, "Background");
@@ -465,7 +464,7 @@ static void frame(ui *u, void *app) {
 }
 
 int main(int argc, char **argv) {
-    const char *shot = NULL, *bg = NULL;
+    const char *shot = NULL, *bg = NULL, *theme = "dark";
     float scale = 1, font = 0;
     int w = 1416, h = 720, menu = -1;
     bool bench = false;
@@ -478,7 +477,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--shot")) shot = v, i++;
         else if (!strcmp(argv[i], "--scale")) scale = strtof(v, NULL), i++;
         else if (!strcmp(argv[i], "--size")) sscanf(v, "%dx%d", &w, &h), i++;
-        else if (!strcmp(argv[i], "--theme")) d.theme = !strcmp(v, "tan"), i++;
+        else if (!strcmp(argv[i], "--theme")) theme = v, i++;
         else if (!strcmp(argv[i], "--background")) bg = v, i++;
         else if (!strcmp(argv[i], "--menu")) menu = atoi(v), i++;
         else if (!strcmp(argv[i], "--font")) font = strtof(v, NULL), i++;
@@ -487,7 +486,7 @@ int main(int argc, char **argv) {
     d.u = ui_create(files("ui/fonts"), files("ui/icons"));
     if (!d.u) return fprintf(stderr, "Could not start Direct2D or load the fonts in %s\n", files("ui/fonts")), 1;
     ui_set_title(d.u, "hina-imui widget demo");
-    ui_use_theme_file(d.u, files(theme_files[d.theme]));
+    ui_use_theme_file(d.u, theme_file(theme));
     im_start(d.u, frame, &d);
     ui_use_layout_file(d.u, files("ui/layout.ini"));
     for (int i = 0; bg && i < UI_BG_COUNT; i++)

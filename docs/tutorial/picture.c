@@ -17,7 +17,7 @@ static bool press(ui *u, const char *icon) {
     ui_shot(u, "tutorial_unused.png", 576, 324, 1); /* everything in its place */
     for (int i = 0; i < u->npanels; i++)
         for (ui_w *w = u->panels[i]->first; w; w = w->next)
-            if (w->type == W_ICON && !w->hidden && !strcmp(w->icon, icon)) return click(u, ui_where(w)), true;
+            if (!w->hidden && !strcmp(w->icon, icon)) return click(u, ui_where(w)), true;
     return fprintf(stderr, "no button with the icon \"%s\"\n", icon), false;
 }
 #define JOB 6 /* slow_work.c */

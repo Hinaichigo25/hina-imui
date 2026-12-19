@@ -65,6 +65,7 @@ With Visual Studio, a window app (`WIN32`) that starts at `main` also needs
 
 - **[Your first app](docs/tutorial.md):** a small dice app in five short steps.
 - **[Widgets](docs/widgets.md):** a picture and the code for every widget.
+- **[Themes](docs/themes.md):** making your own, from one text file.
 - **[Slow work](docs/slow_work.md):** keeping the window alive while something takes long.
 - [starter](starter) is a complete small app to copy, and [demo/demo.c](demo/demo.c) a bigger one to look around in.
 - [src/im.h](src/im.h) has every function with its exact parameters.
@@ -105,5 +106,5 @@ Both need CMake 3.21 or later, and both are tested on every push.
 
 ## License
 
-[MIT](LICENSE). The fonts in [ui/fonts](ui/fonts), VT323 and BIZ UDPGothic, have their own license: the SIL Open Font
+[MIT](LICENSE). The fonts in [ui/fonts](ui/fonts), Departure Mono and BIZ UDPGothic, have their own license: the SIL Open Font
 License 1.1, in the text file next to each. `hina_imui_files` copies those texts too; keep them with the fonts.

@@ -2,6 +2,19 @@
 
 The middle number goes up when an app may have to change its code, the last one when it does not.
 
+## Not released yet
+
+- The font is Departure Mono at 11 px instead of VT323 at 18 px: a pixel font that is fully sharp. Text is a little narrower.
+  If your app has its own theme file, set `font_size = 11` there. `VT323-Regular.ttf` is no longer included.
+- Centered text is no longer blurred when the space left over beside it is an odd number of pixels.
+- `render = auto` in a theme is now always smooth.
+- New themes are easy to add: every `.ini` in `ui/themes` shows up in a menu that calls `im_menu_themes`, also while the app is
+  running. Themes have a `name` line for it, and [docs/themes.md](docs/themes.md) explains all lines.
+- `ui_used_theme`: the name of the theme in use, to remember it until the next start.
+- What a theme file leaves out is now as in the dark theme, instead of staying as it was in the theme before.
+- Inside the library, each kind of widget has its own file in `src/widgets`. Nothing changes for apps. If you build without
+  CMake, compile those files too.
+
 ## 0.5.0
 
 Less to write, and about 40% less time for drawing a frame.

@@ -13,10 +13,10 @@
 
 typedef struct ui_panel ui_panel;
 typedef struct ui_menu ui_menu;
+typedef struct ui_kind ui_kind;
+#define RELEASE(x) do { if (x) { IUnknown_Release((IUnknown *)(x)); (x) = NULL; } } while (0)
 
 #define UI_DIALOG 256 /* panel flag: made by im_dialog */
-enum { W_LABEL, W_ICON, W_CHECK, W_CHOICE, W_DROP, W_NUMBER, W_SLIDER, W_PROGRESS, W_TEXT, W_TAGS,
-       W_CUSTOM, W_LIST, W_TOGGLE, W_RANGE, W_KNOB, W_RATING, W_METER, W_TABS, W_PARA };
 enum { MI_ITEM, MI_SLIDER, MI_LINE, MI_SUB };
 #define MENU_MAX 64
 #define UNDO_MAX 64
@@ -35,9 +35,45 @@ struct ui_menu { char title[32]; menu_item it[MENU_MAX]; int n; ui_rect bar; boo
 
 typedef struct edit_state { WCHAR *s; int caret; } edit_state;
 
+/* What a widget's draw is told */
+typedef struct ui_look {
+    ui_rect r;
+    bool hot, held;            /* the mouse is on it; and presses it */
+    ui_rgb text;               /* lighter when it is disabled */
+} ui_look;
+/* A kind of widget: what it looks like and does, all in one file in widgets/. Leave out what it does not need. The mouse and
+ * the keyboard only reach visible ones that are enabled. */
+struct ui_kind {
+    void (*draw)(ui *u, ui_w *w, const ui_look *l);
+    /* mouse. With neither press nor click, a click goes through to the window */
+    void (*press)(ui *u, ui_w *w, float x, float y, int clicks, int mods);
+    void (*drag)(ui *u, ui_w *w, float x, float y); /* moved with the button down */
+    void (*held)(ui *u, ui_w *w);                   /* again and again while the button is down */
+    void (*click)(ui_w *w);                         /* pressed, and let go on it too */
+    bool (*right)(ui *u, ui_w *w, float x, float y); /* before its right-click menu opens. false: it does not */
+    void (*wheel)(ui *u, ui_w *w, float notches);
+    int (*part)(ui *u, ui_w *w, float x, float y);  /* a number for what lights up there: when it changes, the widget is drawn again */
+    const char *(*tip)(const ui *u, const ui_w *w); /* hover text */
+    /* keyboard. Without key it never gets the focus */
+    bool (*key)(ui *u, ui_w *w, int vk, int mods);  /* true: it was for this widget */
+    void (*focus)(ui *u, ui_w *w, int bytes);       /* im_focus was called for it */
+    bool (*menu_at)(const ui_w *w, ui_rect *r);     /* where the keyboard opens its menu, if not below it. false: nowhere */
+    /* the rest */
+    void (*row)(ui *u, ui_w *w, ui_rect r, int row); /* lists: draws a whole row */
+    void (*tick)(ui *u, ui_w *w, double s);          /* time has passed */
+    bool (*moves)(const ui_w *w);                    /* it needs ticks now; otherwise the app may sleep */
+    void (*freed)(ui_w *w);                          /* frees what only this kind has */
+    int cursor;                                      /* mouse pointer, UI_IBEAM for example */
+    bool types;                                      /* the keyboard types into it */
+    bool quiet;                                      /* im_focus draws no frame around it */
+    bool plain;                                      /* keeps nothing between frames, so any old one may become a new one */
+    bool through;                                    /* the mouse does not notice it, unless it has an im_tip */
+};
+
 struct ui_w {
     ui_panel *p;
-    int type, stick;
+    const ui_kind *kind;
+    int stick;
     ui_rect r;
     char text[1024], icon[32];
     char *para, *tip;          /* im_text or im_button_text, im_tip: any length */
@@ -49,7 +85,7 @@ struct ui_w {
     double val, val2, lo, hi, step; /* val2: high end of a range, peak of a meter */
     const char *const *items, *const *tips;
     int nitems;
-    bool clickable, canvas;    /* custom drawings: whether they take the mouse, and all of it */
+    bool inert, canvas;        /* custom drawings: the mouse does nothing to it; or it gets all of the mouse */
     int cursor;
     ui_draw_fn draw;
     ui_cell_fn cell;
@@ -224,7 +260,10 @@ struct ui {
     bool tip_on, caret_on;
     bool quit;                 /* ui_quit was called: close without asking */
 
-    watched wtheme, wlayout, wicons;
+    watched wtheme, wlayout, wicons, wthemes; /* the last: the folder wtheme is in */
+    struct theme_file { char file[64], name[40]; FILETIME t; } themes[32]; /* those in that folder, for a menu. file: without .ini */
+    int nthemes;
+    bool themes_known;
 
     /* drawing */
     ID2D1Factory *d2d;
@@ -233,6 +272,7 @@ struct ui {
     IDWriteFontFallback *fallback;
     IDWriteTextFormat *fmt;
     IDWriteInlineObject *dots;
+    IDWriteTypography *as_typed;
     float fmt_px;
     kept_text *texts;               /* those drawn lately, see text_of */
     size_t text_bytes;
@@ -258,7 +298,9 @@ void ui_clip(ui *u, ui_rect r);
 void ui_unclip(ui *u);
 void ui_background_draw(ui *u);
 IDWriteTextLayout *ui_layout(ui *u, const WCHAR *s, int n, float w); /* device px */
+void ui_layout_draw(ui *u, IDWriteTextLayout *l, float x, float y, ui_rgb c);
 float ui_px(const ui *u, float v);
+D2D1_RECT_F ui_dev(const ui *u, ui_rect r);
 void ui_brush(ui *u, ui_rgb c);
 ui_rgb ui_outline_of(const ui *u, ui_rgb c, ui_rgb against); /* a lighter or darker shade of c, whichever stands out more */
 /* ui_pic.c */
@@ -277,23 +319,18 @@ void ui_event(ui *u, int kind, const void *what); /* the user changed this widge
 double ui_next_tick(const ui *u);            /* seconds until ui_tick has something to do, below 0 when it has not */
 bool ui_list_moving(const ui *u);
 bool ui_copy(char *to, size_t cap, const char *s); /* as much as fits, cut between characters. True if that changed `to` */
-ui_w *ui_add(ui_panel *p, ui_w *after, int type, ui_rect r); /* after NULL: first */
+ui_w *ui_add(ui_panel *p, ui_w *after, const ui_kind *kind, ui_rect r); /* after NULL: first */
 ui_panel *ui_panel_add(ui *u, const char *id, const char *title, float w, float h, int flags, ui_rgb accent);
 float ui_title_h(const ui_panel *p);
 void ui_place_loose(ui *u);
 void ui_panel_show(ui_panel *p, bool show);
 ui_panel *ui_modal(const ui *u);             /* the open dialog that keeps input from everything else, or NULL */
+void ui_drop_open(ui *u, ui_w *w);           /* a drop-down's list */
 void ui_release(ui *u);                      /* ends whatever the mouse and menus are in the middle of */
 void ui_focus(ui_w *w, int bytes);
 void ui_focus_none(ui *u);
 ui_menu *ui_menu_add(ui *u, const char *title);
 ui_menu *ui_menu_popup(ui *u);               /* not in the menu bar */
-void ui_set_value(ui_w *w, double v);
-void ui_set_text(ui_w *w, const char *text);
-void ui_list_limit(ui_w *w);                 /* after its rows became fewer */
-void ui_list_rows(ui_w *w, int rows);        /* new contents: back to the top, first row selected */
-int ui_tree_node(const ui_w *w);             /* index of the selected node, -1 for none */
-void ui_tree_nodes(ui_w *w, const ui_node *nodes, int n);
 ui_rect ui_panel_rect(const ui_panel *p);
 ui_rect ui_w_rect(const ui_w *w);
 bool ui_in(ui_rect r, float x, float y);
@@ -308,20 +345,27 @@ int ui_pop_sub(const ui *u);                 /* the submenu that is open, 0 for 
 bool ui_pop_in(const ui *u, int i, int in);  /* whether item i is in that one */
 float ui_pop_row_h(const ui *u);
 int ui_pop_count(ui *u);
+ui_rect ui_title_button(const ui_panel *p, int i); /* 0 collapse, 1 close */
+void ui_layout_load(ui *u, ui_panel *only); /* only: just this panel, NULL for all and the window size */
+void ui_watch_file(watched *w, const char *path);
+bool ui_file_changed(watched *w);
+void ui_themes_find(ui *u);                  /* fills in u->themes, unless nothing changed */
+void ui_themes_look(ui *u);                  /* whether something did */
+const char *ui_theme_path(const ui *u, const char *name, char *buf, size_t cap); /* in the folder of the one in use */
+char *ui_read_file(const char *path, size_t *len);
+/* widgets/textbox.c */
+void ui_set_text(ui_w *w, const char *text);
+float ui_caret_x(ui *u, ui_w *w, int pos); /* logical px from the text start, including IME text */
+/* widgets/list.c, for trees too */
+extern const ui_kind ui_kind_list;
+void ui_set_value(ui_w *w, double v);        /* selects this row and shows it */
+void ui_list_limit(ui_w *w);                 /* after its rows became fewer */
+void ui_list_rows(ui_w *w, int rows);        /* new contents: back to the top, first row selected */
 ui_rect ui_list_body(const ui_w *w);
 float ui_list_max(const ui_w *w);
 float ui_row_h(const ui_w *w);
 void ui_list_show(ui_w *w, int row, double room); /* scrolls just far enough, with this much around it */
 bool ui_list_at(const ui_w *w, float x, float y, int *row, int *col); /* false outside of its rows */
 ui_rect ui_list_thumb(const ui_w *w);
-ui_rect ui_title_button(const ui_panel *p, int i); /* 0 collapse, 1 close */
-void ui_layout_load(ui *u, ui_panel *only); /* only: just this panel, NULL for all and the window size */
-void ui_watch_file(watched *w, const char *path);
-bool ui_file_changed(watched *w);
 ui_rect ui_list_col(const ui_w *w, int i); /* its title cell */
-void ui_tab_rects(ui_w *w, ui_rect *out);
-bool ui_node_has_kids(const ui_w *w, int node);
-void ui_tag_rects(ui_w *w, ui_rect *out);
-char *ui_read_file(const char *path, size_t *len);
-float ui_caret_x(ui *u, ui_w *w, int pos); /* logical px from the text start, including IME text */
 #endif

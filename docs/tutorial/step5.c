@@ -9,7 +9,6 @@ typedef struct app {
     int last; /* 0: not rolled yet */
     double sides;
     int rolls[1000], count, row;
-    bool tan;
 } app;
 
 static void roll(app *a) {
@@ -44,10 +43,8 @@ static void menus(ui *u, app *a) {
     if (im_item(u, "Clear rolls", "trash")) a->count = a->last = 0;
     im_menu(u, "View");
     im_tick_panel(u, "rolls", "Rolls");
-    if (im_tick(u, "Tan theme", a->tan)) {
-        a->tan = !a->tan;
-        ui_use_theme(u, a->tan ? "tan" : "dark");
-    }
+    im_menu_line(u);
+    im_menu_themes(u);
 }
 
 static void frame(ui *u, void *data) {

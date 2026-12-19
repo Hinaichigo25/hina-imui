@@ -91,7 +91,44 @@ CTEST_SUITE("theme files") {
         ui_theme_default(&t);
         CHECK_EQ_INT(ui_theme_parse(&t, slurp(THEME)), UI_COLOR_COUNT + 13 + 3);
         CHECK_EQ_INT((int)t.c[UI_window], 0x281339);
-        CHECK_EQ_INT((int)t.font_size, 18);
+        CHECK_EQ_INT((int)t.font_size, 11);
+    }
+    CTEST("every theme that comes with the library has the same lines, apart from the values") {
+        static char first[8192];
+        ui *u = app();
+        ui_use_theme_file(u, THEME);
+        ui_themes_find(u);
+        CHECK(u->nthemes >= 2);
+        for (int i = 0; i < u->nthemes; i++) {
+            char path[1024], *b = slurp(ui_theme_path(u, u->themes[i].file, path, sizeof path)), *o = b;
+            CHECK(strcmp(u->themes[i].name, u->themes[i].file) != 0); /* it has a name of its own */
+            for (const char *p = b; *p;) { /* without values, and the spaces around them */
+                const char *end = p + strcspn(p, "\n"), *note = memchr(p, ';', (size_t)(end - p)), *eq = memchr(p, '=', (size_t)(end - p));
+                if (eq && (!note || eq < note)) {
+                    while (p <= eq) *o++ = *p++;
+                    p = note ? note : end;
+                }
+                while (p < end) *o++ = *p++;
+                if (*p) *o++ = *p++;
+            }
+            *o = 0;
+            if (i) CHECK_EQ_STR(b, first);
+            else strcpy(first, b);
+        }
+        ui_destroy(u);
+    }
+    CTEST("what a theme leaves out does not stay from the one before") {
+        spit(TMP("one.ini"), "window = #111111\ntext = #222222\n");
+        spit(TMP("two.ini"), "window = #333333\n");
+        ui_theme dark;
+        ui_theme_default(&dark);
+        ui *u = app();
+        ui_use_theme_file(u, TMP("one.ini"));
+        ui_use_theme_file(u, TMP("two.ini"));
+        CHECK_EQ_INT((int)ui_get_theme(u)->c[UI_window], 0x333333);
+        CHECK_EQ_INT((int)ui_get_theme(u)->c[UI_text], (int)dark.c[UI_text]);
+        CHECK_EQ_STR(ui_used_theme(u), "two");
+        ui_destroy(u);
     }
     CTEST("bad values are skipped and sizes are limited") {
         ui_theme t;
@@ -152,13 +189,54 @@ FRAME(f_menu) {
         if (im_tick(u, i ? "B" : "A", T.pick == i)) T.pick = i, calls++;
     im_menu_slider(u, "Brightness", &T.bright, 0, 100);
 }
+FRAME(f_themes) {
+    UNUSED;
+    im_menu(u, "View");
+    if (im_menu_themes(u)) calls++;
+}
+CTEST_SUITE("theme menu") {
+    CTEST("every theme in the folder is in the menu, also one added while running") {
+        CreateDirectoryA(TMP("themes"), NULL);
+        static const char *const all[] = {"a", "b", "new"};
+        for (int i = 0; i < 3; i++) {
+            char p[512];
+            snprintf(p, sizeof p, TMP("themes/%s.ini"), all[i]);
+            remove(p);
+        }
+        spit(TMP("themes/a.ini"), "[theme]\nname = Zebra ; last\n[colors]\nwindow = #111111\n");
+        spit(TMP("themes/b.ini"), "window = #222222\n"); /* no name: the file's */
+        spit(TMP("themes/notes.txt"), "name = no theme");
+        ui *u = start(f_themes, STATE(0));
+        ui_use_theme_file(u, TMP("themes/a.ini"));
+        ui_frame_now(u);
+        const ui_menu *m = u->menus[0];
+        CHECK_EQ_INT(m->n, 2);
+        CHECK_EQ_STR(m->it[0].text, "b");
+        CHECK_EQ_STR(m->it[1].text, "Zebra");
+        CHECK(!m->it[0].on && m->it[1].on);
+        ui_key(u, VK_F10, 0), ui_key(u, VK_RETURN, 0); /* the first one */
+        CHECK_EQ_INT(calls, 1);
+        CHECK_EQ_STR(ui_used_theme(u), "b");
+        CHECK_EQ_INT((int)ui_get_theme(u)->c[UI_window], 0x222222);
+        CHECK(m->it[0].on && !m->it[1].on);
+        spit(TMP("themes/new.ini"), "name = Ocean\n");
+        touch(TMP("themes/b.ini"), 5); /* the folder's own time may be the same as before */
+        ui_tick(u, 0.3), ui_frame_now(u);
+        CHECK_EQ_INT(m->n, 3);
+        CHECK_EQ_STR(m->it[1].text, "Ocean");
+        remove(TMP("themes/new.ini"));
+        ui_tick(u, 0.3), ui_frame_now(u);
+        CHECK_EQ_INT(m->n, 2);
+        ui_destroy(u);
+    }
+}
 CTEST_SUITE("paths") {
     CTEST("everything loads and saves in a folder with a Japanese name") {
 #define JA IMUI_TEST_DIR "/\xe9\x9f\xb3\xe2\x99\xaa" /* also has a note sign, which no Windows code page for Japanese or English has */
         WCHAR dir[512], f[600];
         ui_wide(JA, dir, 512);
         CreateDirectoryW(dir, NULL);
-        static const char *const files[][2] = {{"/fonts/VT323-Regular.ttf", "/VT323-Regular.ttf"}, {"/fonts/BIZUDPGothic-Regular.ttf", "/BIZUDPGothic-Regular.ttf"},
+        static const char *const files[][2] = {{"/fonts/DepartureMono.ttf", "/DepartureMono.ttf"}, {"/fonts/BIZUDPGothic-Regular.ttf", "/BIZUDPGothic-Regular.ttf"},
                                                {"/icons/play.svg", "/play.svg"}, {"/themes/dark.ini", "/dark.ini"}};
         for (int i = 0; i < 4; i++) {
             char from[512], to[512];
@@ -821,6 +899,37 @@ static bool quarters(ui *u, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
     free(s);
     return ok;
 }
+static void draw_words(ui *u, ui_rect r, void *ud) { /* each row in a place one pixel wider than the one before */
+    ui_fill(u, r, 0x000000);
+    for (int i = 0; i < 8; i++) ui_text(u, (ui_rect){20, 20 + 20 * (float)i, (float)(100 + i), 20}, i / 2 % 2 ? "Odd words" : "Even word!", 0xffffff, *(int *)ud);
+}
+static int words_align;
+FRAME(f_words) {
+    UNUSED;
+    if (im_panel(u, "p", "", 200, 200, UI_NO_TITLE, 0)) im_custom(u, im_at(0, 0), 200, 200, draw_words, &words_align, NULL);
+}
+CTEST_SUITE("sharp text") {
+    CTEST("the dots of the letters are whole pixels, wherever the text is aligned") {
+        ui *u = app();
+        spit(TMP("words.ini"), "[window]\nsize = 200 200\n[panels]\np = 0 0 200 200\n");
+        im_start(u, f_words, NULL);
+        ui_use_layout_file(u, TMP("words.ini"));
+        for (words_align = UI_LEFT; words_align <= UI_RIGHT; words_align++)
+            for (int k = 1; k <= 2; k++) {
+                int n = 200 * k, ink = 0, soft = 0;
+                uint32_t *s = shot(u, n, n, (float)k);
+                CHECK(s != NULL);
+                for (int i = 0; s && i < n * n; i++) { /* without the lines around the window */
+                    uint32_t c = i % n < 10 * k || i % n >= n - 10 * k || i / n < 10 * k || i / n >= n - 10 * k ? 0 : s[i] & 0xffffff;
+                    ink += c == 0xffffff, soft += c && c != 0xffffff;
+                }
+                CHECK(ink > 1000);
+                CHECK_EQ_INT(soft, 0);
+                free(s);
+            }
+        ui_destroy(u);
+    }
+}
 CTEST_SUITE("pictures") {
     CTEST("turned, flipped, fitted, at 100% pixel for pixel, and only where they belong") {
         static uint32_t px[60 * 40];
@@ -1364,7 +1473,7 @@ CTEST_SUITE("kept texts") {
         float w = ui_text_width(u, s), h = ui_text_height(u, s, 200);
         ui_get_theme(u)->font_size = 36;
         CHECK(ui_text_width(u, s) > 1.5f * w);
-        ui_get_theme(u)->font_size = 18, ui_get_theme(u)->row_height = 40;
+        ui_get_theme(u)->font_size = 11, ui_get_theme(u)->row_height = 40;
         CHECK(ui_text_width(u, s) == w && ui_text_height(u, s, 200) == 2 * h);
         ui_destroy(u);
     }

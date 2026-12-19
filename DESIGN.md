@@ -10,10 +10,11 @@ The demo (`build.bat`) reads these files from the source folder and picks up a s
 | Where windows sit and how they follow the main window | [layout.ini](demo/layout.ini) |
 | Icons | [icons/*.svg](ui/icons) in any text or vector editor |
 | What is inside each window | [demo.c](demo/demo.c), then rebuild |
-| How a kind of widget is drawn | `draw_widget` in [ui_draw.c](src/ui_draw.c), then rebuild |
+| How a kind of widget looks or reacts | Its file in [src/widgets](src/widgets), such as `knob.c`, then rebuild |
 
 Inside the demo: **Theme colors** edits the colors live, and File > Save theme writes them back to the theme file
 with its comments kept. File > Save layout does the same for window positions.
+[Themes](docs/themes.md) explains every line of a theme and how to make a new one.
 
 Icons use a small part of SVG: `path`, `rect`, `circle`, `line`, with `fill`, `stroke` and `stroke-width`.
 With `stroke="currentColor"` on the `<svg>`, the outlines adapt. Each is a shade of the shape's own color, blended by
@@ -45,8 +46,10 @@ The rest:
   one piece: its own track fills up. Color sliders show the colors they give, so those stay smooth.
 - Options are square boxes with a check mark. "Pick one" is a row of joined icon buttons with one pressed.
 - Backgrounds: Stars, Rainbow stars, Constellations, Grid, Horizon, Plain, plus brightness. They never move.
-- Font: VT323 at 18 px, with BIZ UDPGothic at 12 px for Japanese. Both are stored in `ui/fonts`.
-  VT323's dots are 1/25 of its size and miss whole pixels at 18 px, so text is smoothed. `render = sharp` forces hard edges, which bends letters except at 25 or 50 px.
+- Font: Departure Mono at 11 px, with BIZ UDPGothic at 12 px for Japanese. Both are stored in `ui/fonts`.
+  Chosen for a look between space and retro. Its dots meet the screen's at 11 px and multiples of it; other sizes are soft.
+  The file is version 1.500 converted from `.otf` to `.ttf` with fontTools, every shape unchanged: Windows draws the `.otf`
+  with soft edges even at 11 px. Until 0.5 the font was VT323, which blurred at every size but 25 px.
 - The layout is mostly fixed. Resizing moves windows with an edge (`right`, `bottom`) or stretches them
   (`grow-x`, `grow-y`); nothing is zoomed.
 - Windows move by their title and resize by any edge or corner; the edge lights up green, and no grip is drawn.
@@ -61,8 +64,9 @@ The rest:
 | `src/direct_c.h` | Direct2D and DirectWrite calls from C, since Microsoft's headers only offer them to C++ |
 | `im.h`, `im.c` | What an app uses: the UI as one function that runs for every frame |
 | `ui.h` | The base under it: app, theme, files, custom drawing, input |
-| `ui.c` | Windows, widgets, menus, keyboard and mouse. No OS window, so tests drive it directly |
-| `ui_draw.c` | Direct2D and DirectWrite drawing, SVG icons, backgrounds |
+| `widgets/*.c` | One file for each kind of widget: its call, its look, its mouse and keyboard |
+| `ui.c` | Windows, menus, and which widget gets the keyboard and mouse. No OS window, so tests drive it directly |
+| `ui_draw.c` | Direct2D and DirectWrite drawing, SVG icons, backgrounds, menus |
 | `ui_pic.c` | Pictures from memory: uploading, very large ones in parts, drawing |
 | `ui_theme.c` | Reading, saving and watching the `.ini` files |
 | `ui_win.c` | The Win32 window, display scaling, Japanese input, PNG shots |
@@ -101,6 +105,17 @@ Widgets so far:
 | Data | list (rows are asked for only while visible, columns sort), tree, tags, tabs, drop-down |
 | Text | one-line text box with undo and Japanese input |
 | Menus | menu bar, right-click menu, with icons, ticks and sliders |
+
+### Adding a kind of widget
+
+1. Copy a small file in [src/widgets](src/widgets), such as `knob.c`, and change it. At its middle is a `ui_kind`, a list of what
+   the widget can do: `draw`, `press`, `drag`, `key`, `wheel` and so on. Leave out what it does not need.
+2. Add the file to `CMakeLists.txt`, and its call to [im.h](src/im.h).
+3. Add an example to `docs/widgets.c` and `docs/widgets.md`. A test fails until it is there.
+
+Nothing else has a list of the widgets. [widget.h](src/widgets/widget.h) has the shared pieces: arrows, the check mark, the
+slider's track, and what keeps the app's variable and the widget the same. Two kinds reach outside their file: an open
+drop-down list is a menu, so it is in `ui.c` and `ui_draw.c`, and `tree.c` builds on `list.c`.
 
 ## Checking it
 

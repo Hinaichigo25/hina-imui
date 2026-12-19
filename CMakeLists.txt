@@ -10,6 +10,11 @@ set(HINA_IMUI_ROOT "${CMAKE_CURRENT_LIST_DIR}" CACHE INTERNAL "Where hina-imui's
 add_library(hina_imui STATIC
     src/im.h src/ui.h src/ui_int.h src/direct_c.h
     src/im.c src/ui.c src/ui_draw.c src/ui_pic.c src/ui_theme.c src/ui_win.c
+    src/widgets/widget.h src/widgets/list.h
+    src/widgets/button.c src/widgets/checkbox.c src/widgets/choice.c src/widgets/common.c src/widgets/custom.c
+    src/widgets/dropdown.c src/widgets/knob.c src/widgets/label.c src/widgets/list.c src/widgets/meter.c
+    src/widgets/number.c src/widgets/progress.c src/widgets/range.c src/widgets/rating.c src/widgets/slider.c
+    src/widgets/tabs.c src/widgets/tags.c src/widgets/textbox.c src/widgets/tree.c
 )
 add_library(hina::imui ALIAS hina_imui)
 target_compile_features(hina_imui PRIVATE c_std_17)

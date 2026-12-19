@@ -164,7 +164,7 @@ static void dropped(ui *u, HDROP d) {
 /* ---- Japanese and other IMEs ---- */
 static void ime_place(ui *u) { /* puts the candidate list under the caret */
     ui_w *w = u->focus;
-    HIMC c = w && w->type == W_TEXT ? ImmGetContext(u->hwnd) : NULL;
+    HIMC c = w && w->kind->types ? ImmGetContext(u->hwnd) : NULL;
     if (!c) return;
     ui_rect r = ui_w_rect(w);
     float x = r.x + 6 - w->view_x + ui_caret_x(u, w, w->caret);
@@ -198,7 +198,7 @@ static void ime_text(ui *u, LPARAM lp) {
 static HIMC saved_ime;
 static bool ime_on = true;
 static void ime_follow(ui *u) { /* the IME is only switched on inside text boxes */
-    bool want = u->focus && u->focus->type == W_TEXT;
+    bool want = u->focus && u->focus->kind->types;
     if (want == ime_on) return;
     if (want) ImmAssociateContext(u->hwnd, saved_ime);
     else saved_ime = ImmAssociateContext(u->hwnd, NULL);
@@ -555,7 +555,7 @@ bool ui_bench(ui *u, int n, double *avg, double *worst) {
     ui_w *list = NULL;
     for (int i = 0; i < u->npanels; i++)
         for (ui_w *w = u->panels[i]->first; w; w = w->next)
-            if (w->type == W_LIST && (!list || w->rows > list->rows)) list = w;
+            if (w->kind == &ui_kind_list && (!list || w->rows > list->rows)) list = w;
     if (!list) return false;
     LARGE_INTEGER f, a, b;
     QueryPerformanceFrequency(&f);
