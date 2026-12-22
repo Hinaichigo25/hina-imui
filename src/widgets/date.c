@@ -150,7 +150,7 @@ bool im_date(ui *u, im_pos pos, float w, int *year, int *month, int *day) {
 static float digit_w(ui *u) { return ui_text_width(u, "0"); }
 static void draw_time(ui *u, ui_w *w, const ui_look *l) {
     ui_rect r = l->r;
-    char t[8];
+    char t[24];
     float cw = digit_w(u), x = r.x + 6;
     ui_fill(u, r, C(u, UI_field));
     if (u->focus == w) ui_fill(u, (ui_rect){x + (w->hit ? 3 * cw : 0) - 1, r.y + 3, 2 * cw + 2, r.h - 6}, C(u, UI_select));

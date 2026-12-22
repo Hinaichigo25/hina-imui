@@ -2,6 +2,13 @@
 
 The middle number goes up when an app may have to change its code, the last one when it does not.
 
+## 0.5.3
+
+- The demo has a second page with the widgets of 0.5.2: search box, date and time, table, charts, Markdown beside its
+  editor with a splitter between them, a terminal, a picture, a canvas to draw on, a dialog, and the tray icon,
+  notification, file dialog and confirmation. `--page 2` takes its picture.
+- Builds without warnings about the time box with gcc 16.
+
 ## 0.5.2
 
 - Large pictures with transparency load faster: 24 megapixels in 83 ms instead of 127. They look the same.

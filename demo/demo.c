@@ -1,9 +1,9 @@
 /*
- * demo.c - every widget of hina-imui in one window, working together, plus an editor for the theme's colors.
+ * demo.c - every widget of hina-imui in one window, on two pages, plus an editor for the theme's colors.
  *
  *   imui_demo                          the demo
  *   imui_demo --shot out.png [--scale 1.25] [--size 1416x720] [--theme tan] [--background grid] [--menu 2]
- *           [--font 18]
+ *           [--font 18] [--page 2]
  *   imui_demo --bench                  time 300 frames of scrolling a 100,000-row list
  */
 #define WIN32_LEAN_AND_MEAN
@@ -12,6 +12,7 @@
 #include "im.h"
 #include <io.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,6 +53,22 @@ typedef struct demo {
     bool pressed, opt[4], record;
     int tool, model, tag, folder;
     double max_results, eq[3];
+    /* the second page */
+    int page;
+    bool live; /* a window on the screen, not a picture of one */
+    char kind[64];
+    int year, month, day, hour, minute;
+    struct buy { char what[48]; double cost; int year, month, day, shop; bool paid; } buy[32];
+    int nbuy, buy_row;
+    char notes[1024];
+    float split; /* how wide the notes are, beside what they look like */
+    im_term *term;
+    bool term_ended;
+    ui_picture *sunset;
+    char picture[1024]; /* a file that was opened or dropped, shown instead of the sunset */
+    float ink[600][2];  /* the sketch: points, and x < 0 where the pen was lifted */
+    int nink;
+    bool about, tray;
 } demo;
 
 static const char *files(const char *name) { /* full path of something in the ui folder; good until the fourth call after it */
@@ -247,14 +264,16 @@ static void draw_wave(ui *u, ui_rect r, void *ud) {
 /* ---- the windows ---- */
 static void toolbar(ui *u, demo *d) {
     if (!im_panel(u, "toolbar", "", 1368, 48, UI_NO_TITLE, 0)) return;
-    if (im_icon_button(u, im_at(8, 8), "open", "Folders")) im_open(u, "folders", true);
+    if (im_icon_button(u, im_at(8, 8), "open", "Folders")) d->page = 0, im_open(u, "folders", true);
     if (im_icon_button(u, im_at(46, 8), "save", "Save layout")) save_layout(d);
     if (im_icon_button(u, im_at(84, 8), "search", search_tip(d))) search(d);
     if (im_icon_button(u, im_at(122, 8), "play", "Play the selected sound")) play_selected(d);
     if (im_icon_button(u, im_at(160, 8), "stop", "Stop")) d->playing = false, d->play = 0;
-    if (im_icon_button(u, im_at(198, 8), "palette", "Theme colors")) im_open(u, "theme", true);
+    if (im_icon_button(u, im_at(198, 8), "palette", "Theme colors")) d->page = 0, im_open(u, "theme", true);
+    static const char *const pages[] = {"volume", "date"}, *const tips[] = {"Page 1: a sound library", "Page 2: tables, charts, text and more"};
+    im_choice(u, im_at(252, 8), pages, tips, 2, &d->page);
     im_stick(u, UI_GROW_X);
-    im_label(u, im_at(252, 14), 1100, UI_text_dim, "%s", d->note);
+    im_label(u, im_at(344, 14), 1008, UI_text_dim, "%s", d->note);
 }
 static void buttons(ui *u, demo *d) {
     if (!im_panel(u, "buttons", "Buttons", 252, 108, UI_TITLE_BUTTONS, 0xff5a5a)) return;
@@ -428,6 +447,148 @@ static void filter(ui *u, demo *d) {
     im_stick(u, UI_STICK_RIGHT);
     im_label(u, im_at(202, 108), 44, UI_text_dim, "%.0f%%", d->searched * 100);
 }
+/* ---- the second page ---- */
+static void pickers(ui *u, demo *d) {
+    if (!im_panel(u, "pick", "Search, date and time", 252, 108, UI_TITLE_BUTTONS, 0xfbde2d)) return;
+    int picked;
+    if (im_search(u, IM_BELOW, IM_FILL, d->kind, sizeof d->kind, "A kind of sound", sounds, COUNT(sounds), &picked))
+        snprintf(d->note, sizeof d->note, picked < 0 ? "No such kind: %s" : "Picked: %s", d->kind);
+    if (im_date(u, IM_BELOW, 150, &d->year, &d->month, &d->day)) snprintf(d->note, sizeof d->note, "%d-%02d-%02d", d->year, d->month, d->day);
+    im_time(u, IM_RIGHT, &d->hour, &d->minute);
+}
+static void outside(ui *u, demo *d) {
+    if (!im_panel(u, "outside", "Outside the window", 252, 108, UI_TITLE_BUTTONS, 0xff8a00)) return;
+    if (im_icon_button(u, IM_BELOW, "open", "Open a picture, with Windows' own dialog"))
+        im_pick_file(u, "picture", "Open a picture", NULL, "Pictures|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp|All files|*.*");
+    if (im_icon_button(u, IM_RIGHT, "clock", "A notification from Windows")) im_notify(u, "hina-imui", "This is a notification.");
+    if (im_icon_button(u, IM_RIGHT, "trash", "Clear the sketch, after asking")) im_confirm(u, "clear", "Clear the sketch?", "trash", "Clear");
+    im_button_text(u, "About");
+    if (im_icon_button(u, IM_RIGHT, "heart", "A dialog")) d->about = true;
+    im_checkbox(u, IM_BELOW, IM_FIT, "Icon beside the clock", &d->tray);
+}
+static void draw_picture(ui *u, ui_rect r, void *ud) {
+    demo *d = ud;
+    if (*d->picture) ui_draw_picture_file(u, r, d->picture, NULL);
+    else ui_draw_picture(u, r, d->sunset, &(ui_pose){.cx = 60, .cy = 34, .sharp = true});
+}
+static void picture(ui *u, demo *d) {
+    if (!im_panel(u, "picture", "Picture", 252, 156, UI_TITLE_BUTTONS, 0xff1493)) return;
+    im_stick(u, UI_GROW_X | UI_GROW_Y);
+    im_custom(u, im_at(8, 8), 236, 122, draw_picture, d, NULL);
+    im_tip(u, "Drop a picture on the window to see it here.");
+}
+static void draw_ink(ui *u, ui_rect r, void *ud) {
+    const demo *d = ud;
+    ui_fill(u, r, ui_rgb_of(u, UI_window));
+    if (!d->nink) ui_text(u, r, "Draw here", ui_rgb_of(u, UI_text_dim), UI_CENTER);
+    for (int i = 1; i < d->nink; i++)
+        if (d->ink[i][0] >= 0 && d->ink[i - 1][0] >= 0)
+            ui_rule(u, r.x + d->ink[i - 1][0], r.y + d->ink[i - 1][1], r.x + d->ink[i][0], r.y + d->ink[i][1], 2, ui_heat(u, (float)i / 600));
+}
+static void sketch(ui *u, demo *d) {
+    if (!im_panel(u, "sketch", "Sketch", 252, 144, UI_TITLE_BUTTONS, 0x61ce3c)) return;
+    im_mouse m;
+    im_stick(u, UI_GROW_X | UI_GROW_Y);
+    bool moved = im_canvas(u, im_at(8, 8), 236, 110, draw_ink, d, &m);
+    im_cursor(u, UI_CROSS);
+    if (moved && (m.pressed || m.held) && d->nink < COUNT(d->ink) - 1) {
+        if (m.pressed && d->nink) d->ink[d->nink++][0] = -1; /* a new stroke */
+        d->ink[d->nink][0] = m.x, d->ink[d->nink++][1] = m.y;
+    }
+}
+static const char *const shops[] = {"Online", "Music shop", "Second hand"};
+static void buy_cells(int row, int col, im_cell *c, void *ud) {
+    const struct buy *b = &((const demo *)ud)->buy[row];
+    if (col == 0) snprintf(c->text, sizeof c->text, "%s", b->what);
+    else if (col == 1) c->number = b->cost;
+    else if (col == 2) c->year = b->year, c->month = b->month, c->day = b->day;
+    else c->number = col == 3 ? b->shop : b->paid;
+}
+static void table(ui *u, demo *d) {
+    if (!im_panel(u, "table", "Table", 468, 264, UI_TITLE_BUTTONS, 0x4c83ff)) return;
+    static const im_col cols[] = {{.title = "What", .type = IM_COL_TEXT},
+                                  {.title = "Cost", .width = 84, .type = IM_COL_MONEY, .total = true, .unit = "$"},
+                                  {.title = "Bought", .width = 96, .type = IM_COL_DATE},
+                                  {.title = "Where", .width = 108, .type = IM_COL_CHOICE, .choices = shops, .nchoices = COUNT(shops)},
+                                  {.title = "Paid", .width = 44, .type = IM_COL_CHECK}};
+    im_edit e;
+    im_stick(u, UI_GROW_X | UI_GROW_Y);
+    if (im_table(u, im_at(8, 8), 452, 230, cols, COUNT(cols), d->nbuy, buy_cells, d, d->nbuy < COUNT(d->buy) ? IM_TABLE_ADD : 0, &d->buy_row, &e)) {
+        struct buy *b = &d->buy[e.row];
+        if (e.added) *b = (struct buy){0}, d->nbuy++;
+        if (e.col == 0) snprintf(b->what, sizeof b->what, "%s", e.cell.text);
+        else if (e.col == 1) b->cost = e.cell.number;
+        else if (e.col == 2) b->year = e.cell.year, b->month = e.cell.month, b->day = e.cell.day;
+        else if (e.col == 3) b->shop = (int)e.cell.number;
+        else b->paid = e.cell.number != 0;
+    }
+    im_popup(u);
+    im_disabled(u, d->buy_row < 0 || d->buy_row >= d->nbuy);
+    if (im_item(u, "Remove this row", "trash")) {
+        memmove(&d->buy[d->buy_row], &d->buy[d->buy_row + 1], (size_t)(--d->nbuy - d->buy_row) * sizeof *d->buy);
+        if (d->buy_row >= d->nbuy) d->buy_row = d->nbuy - 1;
+    }
+}
+static void charts(ui *u, demo *d) {
+    if (!im_panel(u, "charts", "Charts", 468, 300, UI_TITLE_BUTTONS, 0x61ce3c)) return;
+    static const float recorded[] = {12, 18, 15, 22, 31, 28, 35, 24, 30, 38, 42, 33}, planned[] = {15, 15, 15, 25, 25, 25, 30, 30, 30, 40, 40, 40};
+    static const char *const months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    static const im_series series[] = {{"Recorded", recorded, 12, 0}, {"Planned", planned, 12, 0}};
+    static float cost[6]; /* the table's first rows: change one there and its bar follows */
+    static const char *what[6];
+    int n = d->nbuy < 6 ? d->nbuy : 6;
+    for (int i = 0; i < n; i++) cost[i] = (float)d->buy[i].cost, what[i] = d->buy[i].what;
+    im_stick(u, UI_GROW_X);
+    im_line_chart(u, im_at(8, 8), 452, 132, series, 2, months);
+    im_stick(u, UI_GROW_X | UI_GROW_Y);
+    im_bar_chart(u, im_at(8, 146), 452, 128, cost, what, n, 50);
+}
+/* Two panels the code places, with a bar between them to drag: Markdown as it is written, and as it reads. */
+static void notes(ui *u, demo *d) {
+    ui_rect body = ui_body(u), whole = {body.w + 2 * body.x - 624, 108, 600, body.y + body.h + body.x - 432}, left, right;
+    im_splitter(u, "notes", whole, false, &d->split, &left, &right);
+    im_place(u, left);
+    if (im_panel(u, "write", "Markdown", left.w, left.h, 0, 0x96cbfe)) {
+        im_editor(u, im_at(8, 8), left.w - 16, left.h - 34, d->notes, sizeof d->notes, "Write here");
+    }
+    im_place(u, right);
+    if (im_panel(u, "read", "As it reads", right.w, right.h, 0, 0x96cbfe)) {
+        if (im_markdown(u, im_at(8, 8), right.w - 16, right.h - 34, d->notes)) {
+            snprintf(d->note, sizeof d->note, "Link: %s", im_link(u));
+            if (d->live) ui_open_url(im_link(u));
+        }
+    }
+}
+static void terminal(ui *u, demo *d) {
+    if (d->live && !d->term && !d->term_ended) d->term = im_term_start(u, "cmd.exe /k prompt $G$S", files("ui")), d->term_ended = !d->term;
+    if (d->term && !im_term_running(d->term, NULL)) im_term_stop(d->term), d->term = NULL, d->term_ended = true;
+    if (!im_panel(u, "terminal", "Terminal", 600, 264, UI_TITLE_BUTTONS, 0xff5a5a)) return;
+    im_stick(u, UI_GROW_X | UI_GROW_Y);
+    if (d->term) im_terminal(u, im_at(8, 8), 584, 230, d->term);
+    else if (im_icon_button(u, im_at(8, 8), "play", "Start a shell")) d->term_ended = false;
+}
+static void about(ui *u, demo *d) {
+    if (!im_dialog(u, "about", "About", 324, 0, UI_MODAL, 0xff1493, &d->about)) return;
+    im_text(u, IM_BELOW, IM_FILL, UI_text, "hina-imui: an immediate-mode UI in C17 and Direct2D.\nThis is a dialog: nothing behind it reacts until it is closed.");
+    if (im_icon_button(u, IM_BELOW, "ok", "Close") || im_key(u, UI_KEY_ENTER, 0)) d->about = false;
+}
+static void second_page(ui *u, demo *d) {
+    pickers(u, d), outside(u, d), picture(u, d), sketch(u, d), table(u, d), charts(u, d), notes(u, d), terminal(u, d);
+    const char *path = im_picked(u, "picture");
+    if (path) snprintf(d->picture, sizeof d->picture, "%s", path);
+    if (im_confirmed(u, "clear")) d->nink = 0, say(d, "Sketch cleared.");
+}
+static void everywhere(ui *u, demo *d) { /* what is there on both pages */
+    for (const char *path; (path = im_dropped(u)) != NULL;) snprintf(d->picture, sizeof d->picture, "%s", path), d->page = 1;
+    if (im_notify_clicked(u)) say(d, "You clicked the notification.");
+    about(u, d);
+    if (!d->tray) return;
+    im_tray(u, "hina-imui widget demo");
+    if (im_item(u, "Show the demo", NULL) || im_tray_clicked(u)) im_window_show(u, true);
+    if (im_item(u, "Remove this icon", NULL)) d->tray = false;
+    im_menu_line(u);
+    if (im_item(u, "Quit", NULL)) ui_quit(u);
+}
 static void menus(ui *u, demo *d) {
     ui_theme *t = ui_get_theme(u);
     im_menu(u, "File");
@@ -447,20 +608,41 @@ static void menus(ui *u, demo *d) {
     im_menu_line(u);
     im_menu_slider(u, "Brightness", &t->brightness, 10, 100);
     im_menu(u, "Window");
+    if (im_tick(u, "Page 1: a sound library", d->page == 0)) d->page = 0;
+    if (im_tick(u, "Page 2: tables, charts, text and more", d->page == 1)) d->page = 1;
+    im_menu_line(u);
     static const char *const win[][2] = {{"buttons", "Buttons"}, {"options", "Options"}, {"text", "Text"}, {"levels", "Levels"}, {"results", "Results"},
                                          {"player", "Player"}, {"tags", "Tags"}, {"theme", "Theme colors"}, {"map", "Map"},
                                          {"folders", "Folders"}, {"mixer", "Mixer"}, {"filter", "Filter and rating"}};
-    for (int i = 0; i < COUNT(win); i++)
-        if (im_tick(u, win[i][1], im_is_open(u, win[i][0]))) im_open(u, win[i][0], !im_is_open(u, win[i][0]));
+    static const char *const more[][2] = {{"pick", "Search, date and time"}, {"outside", "Outside the window"}, {"picture", "Picture"},
+                                          {"sketch", "Sketch"}, {"table", "Table"}, {"charts", "Charts"}, {"terminal", "Terminal"}};
+    for (int i = 0; i < (d->page ? COUNT(more) : COUNT(win)); i++) im_tick_panel(u, (d->page ? more : win)[i][0], (d->page ? more : win)[i][1]);
     im_menu(u, "Help");
-    if (im_item(u, "About", NULL)) say(d, "hina-imui: an immediate-mode UI in C17 and Direct2D.");
+    if (im_item(u, "About", NULL)) d->about = true;
 }
 static void frame(ui *u, void *app) {
     demo *d = app;
     run(d, im_seconds(u)), searching(d);
-    toolbar(u, d), buttons(u, d), options(u, d), text(u, d), levels(u, d), results(u, d), player(u, d), tags(u, d);
-    theme_colors(u, d), map(u, d), folder_tree(u, d), mixer(u, d), filter(u, d);
+    toolbar(u, d);
+    if (d->page == 0) {
+        buttons(u, d), options(u, d), text(u, d), levels(u, d), results(u, d), player(u, d), tags(u, d);
+        theme_colors(u, d), map(u, d), folder_tree(u, d), mixer(u, d), filter(u, d);
+    } else second_page(u, d);
     menus(u, d);
+    everywhere(u, d);
+}
+
+static uint8_t sunset[120 * 68 * 4]; /* a picture made here, so that the demo needs no file for one */
+static void paint_sunset(void) {
+    for (int y = 0; y < 68; y++)
+        for (int x = 0; x < 120; x++) {
+            uint8_t *p = sunset + (y * 120 + x) * 4;
+            int dx = x - 60, dy = y - 38;
+            bool sun = dx * dx + dy * dy < 400 && (y < 38 || y % 4 > 1), sea = y >= 46;
+            ui_rgb c = sun ? ui_mix(0xfbde2d, 0xff1493, (float)(y - 18) / 40) : ui_mix(0x281339, 0xff5a5a, (float)y / 60);
+            if (sea && !(sun && (x + y) % 3)) c = ui_mix(0x4c83ff, 0x281339, (float)(y - 46) / 22);
+            p[0] = (uint8_t)c, p[1] = (uint8_t)(c >> 8), p[2] = (uint8_t)(c >> 16), p[3] = 255;
+        }
 }
 
 int main(int argc, char **argv) {
@@ -470,7 +652,13 @@ int main(int argc, char **argv) {
     bool bench = false;
     demo d = {.nshown = ROWS, .sort_col = -1, .longest = 240, .play = 0.4, .volume = 70, .speed = 1, .loop = true, .pressed = true,
               .opt = {true, false, true, true}, .model = 1, .tag = -1, .max_results = 50, .eq = {4, 0, -3},
-              .note = "Right-click a sound, or click a column title to sort. Hover an icon for its name."};
+              .note = "Right-click a sound, or click a column title to sort. Hover an icon for its name.",
+              .year = 2026, .month = 12, .day = 22, .hour = 9, .minute = 30, .split = 276, .nbuy = 5, .buy_row = -1,
+              .buy = {{"Microphone", 129, 2026, 3, 14, 1, true}, {"Cable, 5 m", 14.5, 2026, 3, 14, 1, true}, {"Stand", 39, 2026, 5, 2, 2, true},
+                      {"Pop filter", 12, 2026, 9, 20, 0, false}, {"Headphones", 89, 2026, 11, 28, 0, false}},
+              .notes = "# Field notes\n\nRecorded at the **station** before the *first* train.\n\n"
+                       "- [x] Bell, two rings\n- [x] Platform chime\n- [ ] Tram at the crossing\n\n"
+                       "> Wind in the first half: keep the end.\n\n`48 kHz`, 24 bit. More at [the project](https://github.com/Hinaichigo25/hina-imui)."};
     for (int i = 0; i < ROWS; i++) sorted[i] = shown[i] = i, score[i] = 1.0 - (double)i / ROWS;
     for (int i = 1; i < argc; i++) {
         const char *v = i + 1 < argc ? argv[i + 1] : "";
@@ -481,11 +669,15 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--background")) bg = v, i++;
         else if (!strcmp(argv[i], "--menu")) menu = atoi(v), i++;
         else if (!strcmp(argv[i], "--font")) font = strtof(v, NULL), i++;
+        else if (!strcmp(argv[i], "--page")) d.page = atoi(v) == 2, i++;
         else if (!strcmp(argv[i], "--bench")) bench = true;
     }
     d.u = ui_create(files("ui/fonts"), files("ui/icons"));
     if (!d.u) return fprintf(stderr, "Could not start Direct2D or load the fonts in %s\n", files("ui/fonts")), 1;
     ui_set_title(d.u, "hina-imui widget demo");
+    paint_sunset();
+    d.sunset = ui_picture_new(d.u), ui_picture_set(d.sunset, sunset, 120, 68, false);
+    d.live = !bench && !(shot && *shot);
     ui_use_theme_file(d.u, theme_file(theme));
     im_start(d.u, frame, &d);
     ui_use_layout_file(d.u, files("ui/layout.ini"));

@@ -3,7 +3,7 @@
 A small immediate-mode UI library for Windows desktop apps, in plain C17. It draws with Direct2D and DirectWrite, which
 are part of Windows, so an app ships no UI DLLs.
 
-![Panels being moved, sliders, themes](docs/demo.gif)
+![The demo's two pages: sliders and panels being moved, then a table, charts, Markdown, a terminal, a date and the tan theme](docs/demo.gif)
 
 **Try it:** download `hina-imui-demo.zip` from the [latest release](https://github.com/Hinaichigo25/hina-imui/releases/latest),
 unzip it and start `imui_demo.exe`. It is not signed, so Windows may ask whether to run it.
@@ -51,7 +51,7 @@ It is young (0.x): function names may still change between versions. [DESIGN.md]
 include(FetchContent)
 FetchContent_Declare(hina_imui
     GIT_REPOSITORY https://github.com/Hinaichigo25/hina-imui.git
-    GIT_TAG v0.5.2)
+    GIT_TAG v0.5.3)
 FetchContent_MakeAvailable(hina_imui)
 
 target_link_libraries(myapp PRIVATE hina::imui)
@@ -80,7 +80,7 @@ The copies are refreshed at every build, so edit the originals, and save what yo
 - **An app:** change `GIT_TAG` to the new version and build. Every app picks its own moment, so a change here never
   breaks one by surprise. [CHANGELOG.md](CHANGELOG.md) says what is different.
 - **The library:** change it here, run `build.bat test`, note it in `CHANGELOG.md`, raise `VERSION` in `CMakeLists.txt`,
-  commit, then `git tag v0.5.2` and `git push origin main v0.5.2`. GitHub then tests it and
+  commit, then `git tag v0.5.3` and `git push origin main v0.5.3`. GitHub then tests it and
   puts the demo on the Releases page.
 - **Both at once:** point an app at your local copy, and every edit is in its next build:
   `cmake -B build -DFETCHCONTENT_SOURCE_DIR_HINA_IMUI=C:/path/to/hina-imui`
