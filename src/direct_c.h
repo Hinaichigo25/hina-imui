@@ -93,6 +93,11 @@ CALL(HRESULT, IDWriteTextLayout_SetTrimming, 9, (IDWriteTextLayout *self, const 
       IDWriteInlineObject *sign), (self, how, sign))
 CALL(HRESULT, IDWriteTextLayout_SetTypography, 40, (IDWriteTextLayout *self, IDWriteTypography *t, DWRITE_TEXT_RANGE where),
       (self, t, where))
+CALL(HRESULT, IDWriteTextLayout_SetFontStyle, 33, (IDWriteTextLayout *self, int style, DWRITE_TEXT_RANGE where), (self, style, where))
+CALL(HRESULT, IDWriteTextLayout_SetFontSize, 35, (IDWriteTextLayout *self, FLOAT size, DWRITE_TEXT_RANGE where), (self, size, where))
+CALL(HRESULT, IDWriteTextLayout_SetUnderline, 36, (IDWriteTextLayout *self, BOOL on, DWRITE_TEXT_RANGE where), (self, on, where))
+CALL(HRESULT, IDWriteTextLayout_HitTestTextRange, 66, (IDWriteTextLayout *self, UINT32 at, UINT32 length, FLOAT x, FLOAT y,
+      DWRITE_HIT_TEST_METRICS *out, UINT32 room, UINT32 *count), (self, at, length, x, y, out, room, count))
 CALL(HRESULT, IDWriteTextLayout_GetMetrics, 60, (IDWriteTextLayout *self, DWRITE_TEXT_METRICS *out), (self, out))
 CALL(HRESULT, IDWriteTextLayout_HitTestPoint, 64, (IDWriteTextLayout *self, FLOAT x, FLOAT y, BOOL *trailing, BOOL *inside,
       DWRITE_HIT_TEST_METRICS *out), (self, x, y, trailing, inside, out))

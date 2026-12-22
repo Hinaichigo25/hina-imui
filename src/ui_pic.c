@@ -1,13 +1,15 @@
 /* ui_pic.c - pictures from memory: uploading them to the graphics card, very large ones in parts, and drawing them. */
 #include "ui_int.h"
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 struct ui_picture {
     ui *u;
     ui_picture *next;
-    const uint8_t *px;         /* the app's */
+    const uint8_t *px;         /* the app's, */
+    uint8_t *own;              /* unless it came from a file */
     int w, h;
     bool alpha;
     ID2D1Bitmap *bmp;          /* what is on the graphics card, for the target `on` */
@@ -30,6 +32,7 @@ void ui_picture_free(ui_picture *p) {
     for (ui_picture **at = &p->u->pictures; *at; at = &(*at)->next)
         if (*at == p) { *at = p->next; break; }
     drop(p);
+    free(p->own);
     free(p);
 }
 void ui_picture_set(ui_picture *p, const uint8_t *bgra, int w, int h, bool alpha) {
@@ -43,7 +46,136 @@ void ui_pictures_drop(ui *u, const void *target) {
     for (ui_picture *p = u->pictures; p; p = p->next)
         if (!target || p->on == target) drop(p);
 }
-void ui_pictures_free(ui *u) { while (u->pictures) ui_picture_free(u->pictures); }
+void ui_pictures_free(ui *u) {
+    free(u->files);
+    u->files = NULL;
+    while (u->pictures) ui_picture_free(u->pictures);
+}
+
+/* ---- from files: anything Windows can read, which is PNG, JPEG, GIF, BMP, TIFF and what the user installed (HEIC, WebP) ---- */
+/* A photo says how the camera was held. This turns the pixels upright: `how` is EXIF's orientation, 1 to 8. */
+static uint8_t *upright(uint8_t *px, UINT *w, UINT *h, int how) {
+    UINT W = *w, H = *h, nw = how > 4 ? H : W, nh = how > 4 ? W : H;
+    uint8_t *out = how > 1 && how <= 8 ? malloc((size_t)nw * nh * 4) : NULL;
+    if (!out) return px;
+    for (UINT y = 0; y < nh; y++)
+        for (UINT x = 0; x < nw; x++) {
+            UINT sx = x, sy = y;
+            switch (how) {
+            case 2: sx = W - 1 - x; break;
+            case 3: sx = W - 1 - x, sy = H - 1 - y; break;
+            case 4: sy = H - 1 - y; break;
+            case 5: sx = y, sy = x; break;
+            case 6: sx = y, sy = H - 1 - x; break;
+            case 7: sx = W - 1 - y, sy = H - 1 - x; break;
+            case 8: sx = W - 1 - y, sy = x; break;
+            }
+            memcpy(out + ((size_t)y * nw + x) * 4, px + ((size_t)sy * W + sx) * 4, 4);
+        }
+    free(px);
+    *w = nw, *h = nh;
+    return out;
+}
+static uint8_t *decode(const char *path, int *w, int *h, bool *alpha) { /* caller frees */
+    WCHAR wide[PATH_CAP];
+    IWICImagingFactory *f = NULL;
+    IWICBitmapDecoder *d = NULL;
+    IWICBitmapFrameDecode *frame = NULL;
+    IWICFormatConverter *to = NULL;
+    IWICMetadataQueryReader *about = NULL;
+    uint8_t *px = NULL;
+    UINT W = 0, H = 0;
+    if (!ui_wide(path, wide, PATH_CAP)) return NULL;
+    HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    if (SUCCEEDED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)&f)) &&
+        SUCCEEDED(IWICImagingFactory_CreateDecoderFromFilename(f, wide, NULL, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &d)) &&
+        SUCCEEDED(IWICBitmapDecoder_GetFrame(d, 0, &frame)) && SUCCEEDED(IWICImagingFactory_CreateFormatConverter(f, &to)) &&
+        SUCCEEDED(IWICFormatConverter_Initialize(to, (IWICBitmapSource *)frame, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, NULL, 0, WICBitmapPaletteTypeCustom)) &&
+        SUCCEEDED(IWICFormatConverter_GetSize(to, &W, &H)) && W && H && W <= 65535 && H <= 65535 && (px = malloc((size_t)W * H * 4))) {
+        if ((size_t)W * H * 4 > 0xffffffffu || FAILED(IWICFormatConverter_CopyPixels(to, NULL, W * 4, W * H * 4, px))) free(px), px = NULL;
+        int how = 1;
+        if (px && SUCCEEDED(IWICBitmapFrameDecode_GetMetadataQueryReader(frame, &about))) {
+            static const WCHAR *const where[] = {L"/app1/ifd/{ushort=274}", L"/ifd/{ushort=274}"};
+            for (int i = 0; i < 2 && how == 1; i++) {
+                PROPVARIANT v;
+                PropVariantInit(&v);
+                if (SUCCEEDED(IWICMetadataQueryReader_GetMetadataByName(about, where[i], &v)) && v.vt == VT_UI2) how = v.uiVal;
+                PropVariantClear(&v);
+            }
+        }
+        if (px) px = upright(px, &W, &H, how);
+    }
+    if (about) IWICMetadataQueryReader_Release(about);
+    if (to) IWICFormatConverter_Release(to);
+    if (frame) IWICBitmapFrameDecode_Release(frame);
+    if (d) IWICBitmapDecoder_Release(d);
+    if (f) IWICImagingFactory_Release(f);
+    if (SUCCEEDED(co)) CoUninitialize();
+    if (!px) return NULL;
+    *w = (int)W, *h = (int)H, *alpha = false;
+    for (size_t i = 3, n = (size_t)W * H * 4; i < n && !*alpha; i += 4) *alpha = px[i] != 255;
+    return px;
+}
+ui_picture *ui_picture_load(ui *u, const char *path) {
+    int w, h;
+    bool alpha;
+    uint8_t *px = decode(path, &w, &h, &alpha);
+    ui_picture *p = px ? ui_picture_new(u) : NULL;
+    if (!p) return free(px), NULL;
+    p->own = px;
+    ui_picture_set(p, px, w, h, alpha);
+    return p;
+}
+void ui_picture_size(const ui_picture *p, int *w, int *h) { *w = p ? p->w : 0, *h = p ? p->h : 0; }
+
+/* Those drawn by their path are kept, the latest ones: up to FILES of them and about FILES_BYTES of pixels. A file that
+ * changed is read again; one that cannot be read is not tried again until it changes. */
+#define FILES 48
+#define FILES_BYTES (384u << 20)
+struct kept_file { char path[PATH_CAP]; FILETIME t; ULONGLONG looked; ui_picture *p; unsigned used; bool tried; };
+static size_t bytes_of(const struct kept_file *k) { return k->p ? (size_t)k->p->w * (size_t)k->p->h * 4 : 0; }
+static ui_picture *of_file(ui *u, const char *path) {
+    if (!path || !*path || (!u->files && !(u->files = calloc(FILES, sizeof *u->files)))) return NULL;
+    struct kept_file *k = NULL, *old = &u->files[0];
+    size_t total = 0;
+    ULONGLONG now = GetTickCount64();
+    u->file_clock++;
+    for (struct kept_file *f = u->files; f < u->files + FILES; f++) {
+        if (f->tried && !strcmp(f->path, path)) k = f;
+        if (!f->tried || (old->tried && f->used < old->used)) old = f;
+        total += bytes_of(f);
+    }
+    if (k && now - k->looked > 1000) { /* is it still the same file? */
+        FILETIME t = {0};
+        k->looked = now;
+        if (!ui_file_time(path, &t) || CompareFileTime(&t, &k->t)) ui_picture_free(k->p), k->tried = false, k = NULL;
+    }
+    if (!k) {
+        k = old;
+        ui_picture_free(k->p);
+        memset(k, 0, sizeof *k);
+        snprintf(k->path, sizeof k->path, "%s", path);
+        ui_file_time(path, &k->t);
+        k->tried = true, k->looked = now, k->p = ui_picture_load(u, path);
+        total += bytes_of(k);
+        while (total > FILES_BYTES) { /* the ones not drawn for longest make room */
+            struct kept_file *least = NULL;
+            for (struct kept_file *f = u->files; f < u->files + FILES; f++)
+                if (f != k && f->p && (!least || f->used < least->used)) least = f;
+            if (!least) break;
+            total -= bytes_of(least);
+            ui_picture_free(least->p), least->p = NULL, least->tried = false;
+        }
+    }
+    k->used = u->file_clock;
+    return k->p;
+}
+bool ui_picture_file_size(ui *u, const char *path, int *w, int *h) {
+    const ui_picture *p = of_file(u, path);
+    ui_picture_size(p, w, h);
+    return p != NULL;
+}
+void ui_draw_picture_file(ui *u, ui_rect r, const char *path, const ui_pose *pose) { ui_draw_picture(u, r, of_file(u, path), pose); }
 
 /* A pixel with its colors multiplied by its alpha, rounded. Red and blue go in one number, so this is fast on any processor. */
 static uint32_t times_alpha(uint32_t p) {

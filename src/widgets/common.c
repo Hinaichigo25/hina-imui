@@ -40,6 +40,37 @@ bool ui_slide_key(ui *u, ui_w *w, int vk, int mods) {
 }
 const char *ui_text_tip(const ui *u, const ui_w *w) { (void)u; return w->text; }
 
+/* ---- a scroll bar for a widget ---- */
+double ui_bar_max(double all, double view) { return all > view ? all - view : 0; }
+static ui_rect bar_track(ui_rect r) { return (ui_rect){r.x + r.w - 9, r.y + 3, 6, r.h - 6}; }
+static ui_rect bar_thumb(ui_rect r, double all, double view, double at) {
+    ui_rect t = bar_track(r);
+    double max = ui_bar_max(all, view);
+    if (max <= 0 || t.h < 24) return (ui_rect){0};
+    float h = fmaxf(20, (float)((double)t.h * view / all));
+    return (ui_rect){t.x, t.y + (t.h - h) * (float)clampd(at / max, 0, 1), t.w, h};
+}
+void ui_bar_draw(ui *u, const ui_w *w, ui_rect r, double all, double view) {
+    ui_rect th = bar_thumb(r, all, view, w->scroll);
+    if (th.h > 0) ui_fill(u, th, C(u, u->capture == w && u->part == UI_BAR ? UI_active : UI_edge));
+}
+void ui_bar_drag(ui *u, ui_w *w, ui_rect r, double all, double view, float y) {
+    ui_rect t = bar_track(r), th = bar_thumb(r, all, view, w->scroll);
+    if (th.h > 0 && t.h > th.h) w->scroll = floor(clampd((double)((y - u->grab - t.y) / (t.h - th.h)), 0, 1) * ui_bar_max(all, view));
+    u->dirty = true;
+}
+bool ui_bar_press(ui *u, ui_w *w, ui_rect r, double all, double view, float x, float y) {
+    ui_rect th = bar_thumb(r, all, view, w->scroll);
+    if (th.h <= 0 || x < th.x - 2) return false;
+    u->part = UI_BAR, u->grab = y >= th.y && y < th.y + th.h ? y - th.y : th.h / 2; /* beside it: it jumps there */
+    ui_bar_drag(u, w, r, all, view, y);
+    return true;
+}
+void ui_bar_wheel(ui *u, ui_w *w, double all, double view, float notches) {
+    w->scroll = floor(clampd(w->scroll - (double)(notches * 3 * u->th.row_height), 0, ui_bar_max(all, view)));
+    u->dirty = true;
+}
+
 /* ---- looks ---- */
 void ui_tick_box(ui *u, ui_rect r, bool on) {
     ui_fill(u, r, C(u, on ? UI_active : UI_field));
@@ -52,8 +83,8 @@ void ui_tick_box(ui *u, ui_rect r, bool on) {
 void ui_arrow(ui *u, ui_rect r, int dir, ui_rgb c) { /* stacked bars: sharp at any scale */
     float cx = floorf(r.x + r.w / 2), cy = floorf(r.y + r.h / 2);
     for (int i = 0; i < 4; i++) {
-        float w = (float)(dir == A_UP ? i + 1 : 4 - i) * 2, k = (float)i - 2;
-        ui_fill(u, dir == A_RIGHT ? (ui_rect){cx + k, cy - w / 2, 1, w} : (ui_rect){cx - w / 2, cy + k, w, 1}, c);
+        float w = (float)(dir == A_UP || dir == A_LEFT ? i + 1 : 4 - i) * 2, k = (float)i - 2;
+        ui_fill(u, dir == A_RIGHT || dir == A_LEFT ? (ui_rect){cx + k, cy - w / 2, 1, w} : (ui_rect){cx - w / 2, cy + k, w, 1}, c);
     }
 }
 void ui_face(ui *u, ui_rect r, bool hot, bool down, bool enabled) {

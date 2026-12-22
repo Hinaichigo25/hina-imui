@@ -139,6 +139,8 @@ static void follow_app(ui *u) {
         SetWindowPos(h, NULL, 0, 0, (int)(u->normal_w * u->scale + 0.5f), (int)(u->normal_h * u->scale + 0.5f), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
     ui_later_run(u);
+    ui_ask_run(u);
+    ui_shell_follow(u);
     ime_follow(u); /* the frame may have moved the focus */
 }
 static void dropped(ui *u, HDROP d) {
@@ -164,11 +166,10 @@ static void dropped(ui *u, HDROP d) {
 /* ---- Japanese and other IMEs ---- */
 static void ime_place(ui *u) { /* puts the candidate list under the caret */
     ui_w *w = u->focus;
-    HIMC c = w && w->kind->types ? ImmGetContext(u->hwnd) : NULL;
+    HIMC c = ui_types(w) ? ImmGetContext(u->hwnd) : NULL;
     if (!c) return;
-    ui_rect r = ui_w_rect(w);
-    float x = r.x + 6 - w->view_x + ui_caret_x(u, w, w->caret);
-    POINT at = {(LONG)(x * u->scale), (LONG)((r.y + r.h) * u->scale)};
+    ui_rect r = ui_caret_rect(u, w);
+    POINT at = {(LONG)(r.x * u->scale), (LONG)((r.y + r.h + 2) * u->scale)};
     CANDIDATEFORM cf = {0, CFS_CANDIDATEPOS, at, {0, 0, 0, 0}};
     COMPOSITIONFORM co = {CFS_POINT, at, {0, 0, 0, 0}};
     ImmSetCandidateWindow(c, &cf);
@@ -198,7 +199,7 @@ static void ime_text(ui *u, LPARAM lp) {
 static HIMC saved_ime;
 static bool ime_on = true;
 static void ime_follow(ui *u) { /* the IME is only switched on inside text boxes */
-    bool want = u->focus && u->focus->kind->types;
+    bool want = ui_types(u->focus) || (u->focus && u->focus->keys);
     if (want == ime_on) return;
     if (want) ImmAssociateContext(u->hwnd, saved_ime);
     else saved_ime = ImmAssociateContext(u->hwnd, NULL);
@@ -417,6 +418,10 @@ static LRESULT handle(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (wp == VK_PROCESSKEY) return 0; /* the IME took it */
         MSG typed;
         u->im.key_taken = false;
+        /* A canvas that takes the keyboard gets what types as text only: the letter is on its way as a WM_CHAR. */
+        if (m == WM_KEYDOWN && u->focus && u->focus->keys && !u->open && !u->drop && !u->over &&
+            PeekMessageW(&typed, h, WM_CHAR, WM_CHAR, PM_NOREMOVE) && typed.wParam >= 32 && typed.wParam != 127)
+            return 0;
         bool used = ui_key(u, (int)wp, mods() | (lp & (1 << 30) ? UI_REPEAT : 0));
         if (u->im.key_taken) /* a shortcut does not also type its letter, say into a text box it just opened */
             while (PeekMessageW(&typed, h, m == WM_KEYDOWN ? WM_CHAR : WM_SYSCHAR, m == WM_KEYDOWN ? WM_DEADCHAR : WM_SYSDEADCHAR, PM_REMOVE)) {}
@@ -428,7 +433,7 @@ static LRESULT handle(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         WCHAR c = (WCHAR)wp, s[3] = {c, 0, 0};
         if (IS_HIGH_SURROGATE(c)) return high = c, 0;
         if (IS_LOW_SURROGATE(c)) s[0] = high, s[1] = c;
-        if (c >= 32 && c != 127 && !(u->open || u->drop)) ui_type(u, s);
+        if (c >= 32 && c != 127 && !(u->open || (u->drop && !ui_types(u->drop)))) ui_type(u, s);
         return 0;
     }
     case WM_IME_SETCONTEXT: /* we draw the unfinished text ourselves */
@@ -447,6 +452,7 @@ static LRESULT handle(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (u->dirty && GetTickCount64() - drawn > 30) InvalidateRect(h, NULL, FALSE);
         return 0;
     case WM_DESTROY:
+        ui_shell_close(u);
         if (!u->placing) place_now(u, &u->place);
         PostQuitMessage(0);
         return 0;
@@ -457,7 +463,8 @@ static LRESULT handle(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     ui *u = (ui *)GetWindowLongPtrW(h, GWLP_USERDATA);
     if (!u) return DefWindowProcW(h, m, wp, lp);
-    LRESULT r = handle(h, m, wp, lp);
+    LRESULT r;
+    if (!ui_shell_proc(u, h, m, wp, lp, &r)) r = handle(h, m, wp, lp);
     if (m != WM_DESTROY && m != WM_NCDESTROY && u->hwnd == h && !u->im.busy) set_alarm(u);
     return r;
 }
@@ -482,6 +489,7 @@ static bool open_window(ui *u) {
     u->hwnd = CreateWindowExW(0, wc.lpszClassName, L"", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 800, 600, NULL, NULL, wc.hInstance, NULL);
     if (!u->hwnd) return false;
     atomic_store(&u->im.wnd, u->hwnd);
+    ui_copy_window(u->hwnd);
     UINT dpi = GetDpiForWindow(u->hwnd);
     u->scale = (float)dpi / 96;
     DWORD square = 1, none = 0xFFFFFFFE;
@@ -540,6 +548,7 @@ int ui_run(ui *u) {
         if (u->dirty && u->hwnd && moving(u) == STILL) InvalidateRect(u->hwnd, NULL, FALSE);
     }
     atomic_store(&u->im.wnd, NULL);
+    ui_copy_window(NULL);
     ui_jobs_end(u); /* before the app frees what they work on */
     folders_close();
     drop_target(u);

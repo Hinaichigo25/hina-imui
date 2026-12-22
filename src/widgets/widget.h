@@ -40,7 +40,7 @@ bool ui_slide_key(ui *u, ui_w *w, int vk, int mods); /* arrows move it by a hund
 const char *ui_text_tip(const ui *u, const ui_w *w); /* its text is its hover text */
 
 /* ---- looks that several share, menus too (common.c) ---- */
-enum { A_UP, A_DOWN, A_RIGHT };
+enum { A_UP, A_DOWN, A_RIGHT, A_LEFT };
 void ui_tick_box(ui *u, ui_rect r, bool on);
 void ui_arrow(ui *u, ui_rect r, int dir, ui_rgb c);
 void ui_face(ui *u, ui_rect r, bool hot, bool down, bool enabled); /* a button without its icon */
@@ -48,4 +48,29 @@ void ui_track(ui *u, ui_rect r, const ui_rgb *colors, int n, float from, float t
 void ui_handle(ui *u, ui_rect r, float f, bool hot);
 float ui_middle(ui_rect r, float f);     /* of a handle at f, as a part of r's width */
 void ui_slider_draw(ui *u, ui_rect r, const ui_rgb *colors, int n, float f, bool hot);
+/* A slim scroll bar at the right edge of r, as scrolling panels have: for a widget that shows `view` of something `all` tall,
+ * scrolled by w->scroll. While it is dragged, u->part is UI_BAR. */
+/* date.c: a date is year * 10000 + month * 100 + day; a month is year * 12 + month - 1 */
+extern int ui_week_start;
+int ui_date_valid(int date);
+int ui_date_add(int date, int days);
+ui_rect ui_month_rect(const ui *u, ui_rect field);
+void ui_month_draw(ui *u, ui_rect field, int month, int date);
+int ui_month_press(ui *u, ui_rect field, int *month, float x, float y);
+#define UI_BAR 99
+double ui_bar_max(double all, double view);
+void ui_bar_draw(ui *u, const ui_w *w, ui_rect r, double all, double view);
+bool ui_bar_press(ui *u, ui_w *w, ui_rect r, double all, double view, float x, float y); /* true: it was on the bar */
+void ui_bar_drag(ui *u, ui_w *w, ui_rect r, double all, double view, float y);
+void ui_bar_wheel(ui *u, ui_w *w, double all, double view, float notches);
+/* ---- typing (textbox.c): tables use it for the cell being changed. It all happens in ui_field(w) ---- */
+void ui_text_draw(ui *u, ui_w *w, const ui_look *l);
+void ui_text_press(ui *u, ui_w *w, float x, float y, int clicks, int mods);
+void ui_text_drag(ui *u, ui_w *w, float x, float y);
+bool ui_text_key(ui *u, ui_w *w, int vk, int mods);
+void ui_text_typed(ui *u, ui_w *w, const WCHAR *s);
+void ui_text_composed(ui *u, ui_w *w, const WCHAR *s, int caret);
+void ui_text_freed(ui_w *w);
+void ui_text_begin(ui_w *w, const char *text); /* w->editing from here on, with all of it selected */
+void ui_text_end(ui_w *w);
 #endif

@@ -9,7 +9,20 @@ ui_rect ui_list_body(const ui_w *w) {
     float head = 0;
     for (int i = 0; i < w->ncols; i++)
         if (w->cols[i].title && w->cols[i].width >= 0) head = t->row_height;
-    return (ui_rect){r.x + t->line, r.y + (head > 0 ? head : t->line), r.w - t->scrollbar - t->line, r.h - (head > 0 ? head : t->line) - t->line};
+    return (ui_rect){r.x + t->line, r.y + (head > 0 ? head : t->line), r.w - t->scrollbar - t->line, r.h - (head > 0 ? head : t->line) - t->line - w->foot};
+}
+/* im_row_buttons: small icons at the right end of the row the mouse is on */
+static ui_rect row_button(const ui_w *w, int row, int i) {
+    ui_rect b = ui_list_body(w);
+    float rh = ui_row_h(w), s = fminf(rh, 22);
+    return (ui_rect){b.x + b.w - (float)(w->nrow_icons - i) * (s + 2) - 2, b.y + (float)(row * (double)rh - w->scroll) + floorf((rh - s) / 2), s, s};
+}
+int ui_list_button_at(const ui_w *w, float x, float y, int *row) {
+    int col;
+    if (!w->nrow_icons || !ui_list_at(w, x, y, row, &col)) return -1;
+    for (int i = 0; i < w->nrow_icons; i++)
+        if (ui_in(row_button(w, *row, i), x, y)) return i;
+    return -1;
 }
 ui_rect ui_list_col(const ui_w *w, int i) {
     ui_rect r = ui_w_rect(w), b = ui_list_body(w);
@@ -102,18 +115,17 @@ void ui_list_draw(ui *u, ui_w *w, const ui_look *l) {
         if (on || row == over) ui_fill(u, q, u->behind);
         if (w->multi && row == sel && !on && u->focus == w) ui_frame(u, q, C(u, UI_outline)); /* where the arrows go on from */
         float x = b.x;
-        if (w->kind->row) {
-            w->kind->row(u, w, q, row);
-            continue;
-        }
-        for (int i = 0; i < w->ncols; i++) {
+        if (w->kind->row) w->kind->row(u, w, q, row);
+        for (int i = 0; i < w->ncols && !w->kind->row; i++) {
             if (w->cols[i].width < 0) continue;
             char t[256] = "";
             float cw = w->cols[i].width > 0 ? w->cols[i].width : flex, pad = 6;
-            if (w->draw_cell) {
+            if (w->draw_cell || w->kind->cell) {
                 ui_rect c = {x, q.y, cw, rh};
+                int state = (on ? UI_SELECTED : 0) | (row == over ? UI_HOVERED : 0);
                 ui_clip(u, c);
-                w->draw_cell(u, c, row, i, (on ? UI_SELECTED : 0) | (row == over ? UI_HOVERED : 0), w->ud);
+                if (w->kind->cell) w->kind->cell(u, w, c, row, i, state);
+                else w->draw_cell(u, c, row, i, state, w->ud);
                 ui_unclip(u);
                 u->alpha = u->faded, x += cw;
                 continue;
@@ -129,6 +141,14 @@ void ui_list_draw(ui *u, ui_w *w, const ui_look *l) {
             ui_text(u, (ui_rect){x + pad, q.y, cw - pad - 6, rh}, t, C(u, on ? UI_select_text : i ? UI_text_dim : UI_text),
                     w->cols[i].right ? UI_RIGHT : UI_LEFT);
             x += cw;
+        }
+        for (int i = 0; row == over && i < w->nrow_icons; i++) {
+            ui_rect k = row_button(w, row, i);
+            bool at = ui_in(k, u->mx, u->my);
+            ui_fill(u, (ui_rect){k.x - 1, q.y, k.w + 2, rh}, u->behind); /* over the text that runs under it */
+            if (at) ui_fill(u, k, u->behind = C(u, UI_hover)), ui_frame(u, k, C(u, UI_edge));
+            ui_icon(u, w->row_icons[i], inset(k, 2));
+            u->behind = C(u, on ? UI_select : UI_hover);
         }
     }
     ui_unclip(u);
@@ -172,8 +192,9 @@ void ui_list_press(ui *u, ui_w *w, float x, float y, int clicks, int mods) {
     ui_rect r = ui_w_rect(w), t = ui_list_thumb(w);
     float sb = u->th.scrollbar;
     if (ui_in(ui_list_body(w), x, y)) {
-        int i, c;
-        if (ui_list_at(w, x, y, &i, &c)) ui_list_pick(w, i, clicks == 2 ? UI_ROW_DOUBLE : UI_ROW_CLICK, c, mods);
+        int i, c, k = ui_list_button_at(w, x, y, &i);
+        if (k >= 0) w->hit = k, w->hit_row = i, u->capture = NULL, u->dirty = true, ui_event(u, EV_PART, w);
+        else if (ui_list_at(w, x, y, &i, &c)) ui_list_pick(w, i, clicks == 2 ? UI_ROW_DOUBLE : UI_ROW_CLICK, c, mods);
     } else if (col_at(w, x, y) >= 0) {
         int c = col_at(w, x, y);
         w->sort_desc = c == w->sort_col && !w->sort_desc, w->sort_col = c;
@@ -208,7 +229,12 @@ int ui_list_part(ui *u, ui_w *w, float x, float y) {
     (void)u;
     int row, col;
     if (col_at(w, x, y) >= 0) return -1 - col_at(w, x, y);
+    if ((col = ui_list_button_at(w, x, y, &row)) >= 0) return -1000 - row * 8 - col;
     return ui_list_at(w, x, y, &row, &col) ? 2 + row * w->ncols + col : ui_in(ui_list_thumb(w), x, y);
+}
+const char *ui_list_tip(const ui *u, const ui_w *w) {
+    int row, i = ui_list_button_at(w, u->mx, u->my, &row);
+    return i >= 0 && w->row_tips && w->row_tips[i] ? w->row_tips[i] : "";
 }
 bool ui_list_right(ui *u, ui_w *w, float x, float y) { /* a right click picks the row under it first */
     (void)u;
@@ -252,6 +278,7 @@ bool im_list(ui *u, im_pos pos, float w, float h, const ui_column *cols, int nco
     bool now;
     ui_w *n = ui_w_get(u, &ui_kind_list, pos, w, h, at, NULL, &now);
     n->cols = cols, n->ncols = ncols, n->cell = cell, n->ud = ud, n->swatch = NULL, n->sortable = false;
+    n->row_icons = n->row_tips = NULL, n->nrow_icons = 0;
     n->draw_cell = NULL, n->multi = NULL, n->own_h = false, n->was = n->scroll, n->was_to = n->scroll_to, n->pivot_was = n->pivot;
     if (count < n->rows) n->rows = count, ui_list_limit(n), u->dirty = true;
     SET(n->rows, count);
@@ -314,6 +341,12 @@ void im_rows_added(ui *u, int count) {
     n->scroll = clampd(n->was + by, 0, max), n->scroll_to = clampd(n->was_to + by, 0, max);
     if (count) n->pivot = (int)clampd(n->pivot_was + count, 0, n->hi); /* a Shift+click still starts at the same row */
     n->was = n->scroll, n->was_to = n->scroll_to, n->pivot_was = n->pivot, u->dirty = true;
+}
+int im_row_buttons(ui *u, const char *const *icons, const char *const *tips, int n, int *row) {
+    ui_w *w = u->im.last;
+    w->row_icons = icons, w->row_tips = tips, w->nrow_icons = n < 8 ? n : 8;
+    if (u->im.kind != EV_PART || u->im.what != w) return -1;
+    return *row = w->hit_row, w->hit;
 }
 bool im_hover_cell(ui *u, int *row, int *col) {
     const ui_w *n = u->im.last;

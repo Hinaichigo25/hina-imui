@@ -1,6 +1,6 @@
 # hina-imui: an immediate-mode UI library for Windows desktop apps. See README.md for how a project uses it.
 cmake_minimum_required(VERSION 3.21)
-project(hina_imui VERSION 0.5.1 LANGUAGES C)
+project(hina_imui VERSION 0.5.2 LANGUAGES C)
 
 option(HINA_IMUI_BUILD_DEMO "Build the widget demo" ${PROJECT_IS_TOP_LEVEL})
 option(HINA_IMUI_BUILD_TESTS "Build the tests" ${PROJECT_IS_TOP_LEVEL})
@@ -9,12 +9,12 @@ set(HINA_IMUI_ROOT "${CMAKE_CURRENT_LIST_DIR}" CACHE INTERNAL "Where hina-imui's
 
 add_library(hina_imui STATIC
     src/im.h src/ui.h src/ui_int.h src/direct_c.h
-    src/im.c src/ui.c src/ui_draw.c src/ui_pic.c src/ui_theme.c src/ui_win.c
+    src/im.c src/ui.c src/ui_dialog.c src/ui_shell.c src/ui_draw.c src/ui_pic.c src/ui_theme.c src/ui_win.c
     src/widgets/widget.h src/widgets/list.h
     src/widgets/button.c src/widgets/checkbox.c src/widgets/choice.c src/widgets/common.c src/widgets/custom.c
     src/widgets/dropdown.c src/widgets/knob.c src/widgets/label.c src/widgets/list.c src/widgets/meter.c
-    src/widgets/number.c src/widgets/progress.c src/widgets/range.c src/widgets/rating.c src/widgets/slider.c
-    src/widgets/tabs.c src/widgets/tags.c src/widgets/textbox.c src/widgets/tree.c
+    src/widgets/markdown.c src/widgets/number.c src/widgets/picture.c src/widgets/progress.c src/widgets/range.c src/widgets/rating.c src/widgets/slider.c
+    src/widgets/chart.c src/widgets/confirm.c src/widgets/date.c src/widgets/splitter.c src/widgets/table.c src/widgets/tabs.c src/widgets/terminal.c src/ui_term.c src/widgets/tags.c src/widgets/textbox.c src/widgets/tree.c
 )
 add_library(hina::imui ALIAS hina_imui)
 target_compile_features(hina_imui PRIVATE c_std_17)
@@ -77,6 +77,13 @@ if(HINA_IMUI_BUILD_TESTS)
     target_compile_definitions(t_imui PRIVATE IMUI_FILES="${CMAKE_CURRENT_LIST_DIR}/ui" IMUI_TEST_DIR="${_out}/files")
     set_target_properties(t_imui PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_out}")
     add_test(NAME t_imui COMMAND t_imui)
+    add_executable(t_more tests/t_more.c)
+    target_link_libraries(t_more PRIVATE hina::imui)
+    target_compile_features(t_more PRIVATE c_std_17)
+    target_compile_options(t_more PRIVATE ${_hina_imui_flags})
+    target_compile_definitions(t_more PRIVATE IMUI_FILES="${CMAKE_CURRENT_LIST_DIR}/ui" IMUI_TEST_DIR="${_out}/files")
+    set_target_properties(t_more PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_out}")
+    add_test(NAME t_more COMMAND t_more)
 
     # The pages in docs/: t_docs compares them with the code, the rest runs that code and draws the pictures.
     # They go to the build folder, or to the folder in IMUI_DOCS_OUT (build.bat docs).

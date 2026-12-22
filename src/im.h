@@ -84,6 +84,20 @@ bool im_area(ui *u, const char *id, ui_rect where);
  * shortcuts before any panel, and the dialog's own ones inside its if. */
 bool im_dialog(ui *u, const char *id, const char *title, float w, float h, int flags, ui_rgb accent, bool *open);
 bool im_opened(ui *u); /* this dialog just opened: the moment for im_focus */
+/* After im_panel, im_area or im_dialog, inside its if: when its widgets are taller than it, it scrolls, with the wheel and a
+ * slim bar at its right edge. So an im_area with this is a part of the window that scrolls. Tab scrolls to the widget it reaches. */
+void im_scroll(ui *u);
+void im_show(ui *u);   /* after a widget in a panel that scrolls: scrolls until it is in view. Only when you want it, not in every frame */
+/* A bar to drag between two parts of `whole`: side by side, or one above the other if `stacked`. *first is how wide (or tall)
+ * the first part is: yours to keep, and to start with. a and b get the two parts, for im_place or im_area. True when the
+ * user moved it. A line "id = 240" in the layout file sets it, and ui_save_layout writes it there. Call it outside im_panel's if. */
+bool im_splitter(ui *u, const char *id, ui_rect whole, bool stacked, float *first, ui_rect *a, ui_rect *b);
+/* A short question in front of everything, with one button to say yes and one to cancel (also Enter and Esc):
+ *     if (im_icon_button(u, IM_BELOW, "trash", "Delete")) im_confirm(u, "delete", "Delete this sound?", "trash", "Delete");
+ *     if (im_confirmed(u, "delete")) delete_sound(a);
+ * im_confirmed is true once, in a later frame, when the user said yes. Call it in every frame, outside im_panel's if. */
+void im_confirm(ui *u, const char *id, const char *question, const char *icon, const char *yes);
+bool im_confirmed(ui *u, const char *id);
 
 /* ---- before a widget, for that one only ---- */
 void im_stick(ui *u, int flags); /* UI_GROW_X and so on */
@@ -118,6 +132,100 @@ bool im_knob(ui *u, im_pos pos, float size, double *value, double lo, double hi,
 void im_progress(ui *u, im_pos pos, float w, double fraction);
 void im_meter(ui *u, im_pos pos, float w, float h, double level);
 bool im_textbox(ui *u, im_pos pos, float w, char *buf, size_t cap, const char *hint); /* UTF-8; cap limits the text */
+/* Many lines: Enter starts a new one, long ones go on in the next, and it scrolls. Lines end with \n in buf. */
+bool im_editor(ui *u, im_pos pos, float w, float h, char *buf, size_t cap, const char *hint);
+/* A text box that lists the items with the typed text in them, to pick with the mouse or the arrows and Enter. True when
+ * the user picked one: *picked is its number in items, and buf has its text. True too for Enter with none picked: then
+ * *picked is -1 and buf is what was typed. items: kept. Any number of them; up to 200 are listed at a time. */
+bool im_search(ui *u, im_pos pos, float w, char *buf, size_t cap, const char *hint, const char *const *items, int n, int *picked);
+void im_picture(ui *u, im_pos pos, float w, float h, const char *path); /* a picture file, as large as fits. See ui_draw_picture_file */
+/* A date, with a small month to pick it from: a click or Enter opens it. The arrows move by a day or a week, Page Up and
+ * Page Down by a month. A date that does not exist (February 31) becomes the nearest one that does. */
+bool im_date(ui *u, im_pos pos, float w, int *year, int *month, int *day);
+bool im_time(ui *u, im_pos pos, int *hour, int *minute); /* 24 hours: type the digits, or the arrows and the wheel */
+
+/* Markdown, to read: headings, lists with dots, numbers and tick boxes, **bold**, *italic*, `code`, code blocks, quotes,
+ * rules and links. It scrolls, and its text can be selected with the mouse and copied with Ctrl+C. True when a link was
+ * clicked: im_link is its address, and opening it is up to you.
+ *     if (im_markdown(u, IM_BELOW, IM_FILL, 300, a->notes)) ui_open_url(im_link(u));
+ * text: read again only when it is another, so a long one costs nothing while it stays. */
+bool im_markdown(ui *u, im_pos pos, float w, float h, const char *text);
+const char *im_link(ui *u);
+
+/* ---- a terminal: runs a program and shows its screen, as a console window would ----
+ *     if (im_icon_button(u, IM_BELOW, "play", "Start") && !a->term) a->term = im_term_start(u, NULL, NULL);
+ *     if (a->term) im_terminal(u, IM_BELOW, IM_FILL, 300, a->term);
+ *     if (a->term && !im_term_running(a->term, NULL)) im_term_stop(a->term), a->term = NULL;
+ * A click gives it the keyboard, and then every key goes to the program. Colors, full-screen programs, Japanese and
+ * 5000 lines to scroll back through (the wheel, Shift+Page Up) are there. Dragging selects; Ctrl+C copies what is selected
+ * (and is the program's Ctrl+C when nothing is), Ctrl+Shift+C always copies, Ctrl+V pastes, a right click does either.
+ * im_term_start: NULL when it cannot be started (also on Windows before 10 version 1809). command: with its arguments,
+ * as typed at a prompt, or NULL for the user's shell. folder: where it starts, or NULL for where the app is. The program runs on while its terminal is not shown; im_term_stop ends it. */
+typedef struct im_term im_term;
+im_term *im_term_start(ui *u, const char *command, const char *folder);
+void im_terminal(ui *u, im_pos pos, float w, float h, im_term *t);
+void im_term_send(im_term *t, const char *text);     /* as if typed: "dir\r" */
+bool im_term_running(im_term *t, int *exit_code);     /* false once the program ended; exit_code may be NULL */
+const char *im_term_title(im_term *t);                /* what the program calls its window, "" for nothing */
+void im_term_stop(im_term *t);                        /* ends the program if it runs, and frees the terminal. ui_destroy does it for those left */
+
+/* ---- a table to change: a list whose cells are typed in, ticked or picked where they are ----
+ * You keep the rows. The table asks for a cell's value with `cells`, and when the user changed one, im_table is true and
+ * `edit` says which and to what: put it into your rows.
+ *     static void cells(int row, int col, im_cell *c, void *ud) {
+ *         const expense *e = &((app *)ud)->expenses[row];
+ *         if (col == 0) snprintf(c->text, sizeof c->text, "%s", e->what);
+ *         else c->number = e->amount;
+ *     }
+ *     static const im_col cols[] = {{.title = "What", .type = IM_COL_TEXT},
+ *                                   {.title = "Amount", .width = 100, .type = IM_COL_MONEY, .total = true, .unit = "$"}};
+ *     if (im_table(u, IM_BELOW, IM_FILL, 200, cols, 2, a->n, cells, a, IM_TABLE_ADD, &a->row, &e)) {
+ *         if (e.added) a->n++;                          (a row of your own, empty)
+ *         if (e.col == 0) snprintf(a->expenses[e.row].what, 64, "%s", e.cell.text);
+ *         else a->expenses[e.row].amount = e.cell.number;
+ *     }
+ * Keys: the arrows move from cell to cell; Enter, F2, a double click or just typing changes the cell; Enter again keeps
+ * it and goes down, Tab goes right, Esc leaves it as it was. Space ticks a box. Delete empties a cell.
+ * im_row_buttons, im_popup and im_show_row work after it as after im_list. */
+enum { IM_COL_TEXT,    /* cell.text */
+       IM_COL_NUMBER,  /* cell.number */
+       IM_COL_MONEY,   /* cell.number, shown as 1,234.50 */
+       IM_COL_DATE,    /* cell.year, month, day: picked from a month. year 0: no date yet */
+       IM_COL_CHOICE,  /* cell.number is which of the column's choices */
+       IM_COL_CHECK }; /* cell.number is 1 for ticked, 0 for not */
+typedef struct im_col {
+    const char *title;
+    float width;                /* 0 takes the rest */
+    int type;                   /* IM_COL_... */
+    const char *const *choices; /* IM_COL_CHOICE: what to pick from, kept, */
+    int nchoices;               /* and how many */
+    bool total;                 /* numbers and money: their sum in a row below the others. It asks for every row when drawing */
+    bool fixed;                 /* only shown, not to change */
+    const char *unit;           /* money: before the amount, as "$". NULL: nothing */
+} im_col;
+typedef struct im_cell { char text[256]; double number; int year, month, day; } im_cell;
+typedef void (*im_cells_fn)(int row, int col, im_cell *cell, void *ud); /* fill in what the column's type uses; the rest is 0 */
+typedef struct im_edit {
+    int row, col;
+    bool added;                 /* it was typed into the empty row at the end: row is your number of rows, so add one first */
+    im_cell cell;               /* the new value, in the field of the column's type */
+} im_edit;
+enum { IM_TABLE_ADD = 1 };      /* an empty row at the end, to add rows by typing into it */
+/* *at: the selected row, as in im_list. Up to 32 columns. cols and what they point to: kept. */
+bool im_table(ui *u, im_pos pos, float w, float h, const im_col *cols, int ncols, int rows, im_cells_fn cells, void *ud, int flags, int *at, im_edit *edit);
+
+/* ---- charts: the numbers at the left are chosen to hold the values; the mouse shows the values where it is ----
+ * Lines over time: every series has a value for each place from left to right; NAN leaves a gap. labels: one for each
+ * place, or NULL. Returns the place the mouse is at, or -1. Up to 12 series. The values, names and labels: kept. */
+typedef struct im_series {
+    const char *name;      /* at the top right and beside its value. NULL: none */
+    const float *values;
+    int n;
+    ui_rgb color;          /* 0: one of the theme's */
+} im_series;
+int im_line_chart(ui *u, im_pos pos, float w, float h, const im_series *series, int n, const char *const *labels);
+/* Bars from zero, and a dashed line at `target` (0: none): the bars that reach it have the theme's key color. */
+int im_bar_chart(ui *u, im_pos pos, float w, float h, const float *values, const char *const *labels, int n, float target);
 /* draw runs while painting. at: NULL, or where along it (0..1) the user clicked or dragged. */
 bool im_custom(ui *u, im_pos pos, float w, float h, ui_draw_fn draw, void *ud, double *at);
 
@@ -136,6 +244,15 @@ typedef struct im_mouse {
     int mods;              /* UI_SHIFT, UI_CTRL and UI_ALT */
 } im_mouse;
 bool im_canvas(ui *u, im_pos pos, float w, float h, ui_draw_fn draw, void *ud, im_mouse *mouse);
+/* Right after im_canvas: a click on it, or im_focus, gives it the keyboard, and then every key comes here, before im_key,
+ * Tab and the menus' shortcuts: for a terminal or an editor of your own. Only Alt+F4 and Alt+Space stay with Windows.
+ * True when there is a key or text. What types comes as text only, the rest as keys: Enter, Tab, arrows, Ctrl+C, F5. */
+typedef struct im_keys {
+    int key, mods;         /* a key as in im_key, with UI_SHIFT, UI_CTRL, UI_ALT and UI_REPEAT. 0: it is text */
+    const char *text;      /* what was typed, UTF-8, good in this call. NULL: it is a key. Japanese comes when it is finished */
+    bool focused;          /* the keyboard is here; also when it returns false */
+} im_keys;
+bool im_canvas_keys(ui *u, im_keys *keys);
 
 /* cell is asked only for rows in view. Change your rows after the calls for a list, not before them: there the row of a click
  * still counts in the rows the user saw. Set *row to IM_TOP after changing the contents: back to the top, first row selected. */
@@ -159,6 +276,13 @@ int im_first_row(ui *u);                            /* the first one in view */
  * With 0 too: then a changed *row does not scroll. */
 void im_rows_added(ui *u, int count);
 bool im_hover_cell(ui *u, int *row, int *col);      /* the cell under the mouse, for im_tip */
+/* After im_list or im_tree: up to 8 small icons at the right end of the row the mouse is on. The number of the one that was
+ * clicked, with its row in *row, else -1. The click does not select the row. icons, tips: kept; tips may be NULL. */
+int im_row_buttons(ui *u, const char *const *icons, const char *const *tips, int n, int *row);
+/* After im_tabs: an X on each tab, a + after the last one, and a dot on those with something new. The number of the tab
+ * whose X was clicked, the number of tabs for the +, else -1. dots: NULL, or one bool for each tab, kept. */
+enum { IM_TAB_CLOSE = 1, IM_TAB_ADD = 2 };
+int im_tab_buttons(ui *u, int flags, const bool *dots);
 void im_tip(ui *u, const char *text);               /* hover text for any widget, in several lines if it is long, up to 2047 bytes. Copied */
 void im_popup(ui *u);                               /* the im_item calls that follow are its right-click menu */
 int im_row(ui *u);                                  /* what was just done to a row of a list: UI_ROW_CLICK, also on the one already selected... */
@@ -176,12 +300,21 @@ bool im_key(ui *u, int key, int mods);
 bool im_focused(ui *u, const char *panel); /* the keyboard is in this panel */
 bool im_menu_open(ui *u);                  /* a menu or drop-down list is open */
 const char *im_dropped(ui *u);             /* path of a file or folder dropped on the window, NULL for none: ask until NULL */
+/* Windows' own dialogs. They open after this frame, one at a time, and im_picked gives the result in a later one:
+ *     if (im_icon_button(u, IM_BELOW, "open", "Open")) im_pick_file(u, "open", "Open a picture", NULL, "Pictures|*.png;*.jpg|All files|*.*");
+ *     const char *path = im_picked(u, "open");
+ *     if (path) open_file(a, path);
+ * start: the folder to begin in. NULL for title, start or kinds: as Windows likes. */
+void im_pick_file(ui *u, const char *id, const char *title, const char *start, const char *kinds);
+void im_pick_folder(ui *u, const char *id, const char *title, const char *start);
+const char *im_picked(ui *u, const char *id); /* the full path, once, good until the frame ends. Call it in every frame, outside im_panel's if */
+bool im_copy_text(ui *u, const char *text);   /* to the clipboard. False: another program holds it */
 bool im_mouse_at(ui *u, float *x, float *y); /* in the window. False while it is outside */
 void im_follow_mouse(ui *u);               /* run the frame function whenever the mouse moves. Call it as long as you need that */
 /* True once, when the user wants to close the window. From the first call on it only closes when you call ui_quit, which
  * never asks. Call it in every frame, outside of any if. Not asked when Windows shuts down. */
 bool im_closing(ui *u);
-/* Runs fn once, after this frame: for a system dialog, which would hold up the frame, and the mouse button, until it closes. */
+/* Runs fn once, after this frame: for a system dialog of your own, which would hold up the frame, and the mouse button, until it closes. */
 void im_later(ui *u, void (*fn)(void *data), void *data);
 
 /* ---- slow work on another thread ----
@@ -211,6 +344,35 @@ void im_wake(ui *u); /* from any thread, for your own threads: run a frame soon.
 /* ---- for tests: the widget just called, and where a panel is ---- */
 ui_w *im_last(ui *u);
 ui_rect im_panel_where(ui *u, const char *id);
+
+/* ---- outside the window ----
+ * An icon beside the clock, for as long as im_tray is called in each frame. The im_item, im_tick, im_menu_line and
+ * im_submenu calls that follow are its right-click menu, shown as Windows shows menus. Call it outside im_panel's if.
+ *     im_tray(u, "My app");
+ *     if (im_item(u, "Open", NULL) || im_tray_clicked(u)) im_window_show(u, true);
+ *     if (im_item(u, "Quit", NULL)) ui_quit(u);
+ *     if (im_closing(u)) im_window_show(u, false);      (the X hides the window, and the icon stays)
+ * The icon is the program's own, the one Explorer shows for it. */
+void im_tray(ui *u, const char *tip);
+bool im_tray_clicked(ui *u);                 /* true once, for a left click on the icon */
+void im_window_show(ui *u, bool show);       /* false: the window and its taskbar button go, the program runs on. true: back, in front */
+/* A notification from Windows, with the program's icon. It needs no im_tray: the icon is there while it shows. Windows
+ * may keep it quiet (Do not disturb), so never rely on the user having seen it. */
+void im_notify(ui *u, const char *title, const char *text);
+bool im_notify_clicked(ui *u);               /* true once, when the user clicked the latest one */
+/* One running copy. Call it first in main, before ui_create. True: this is the only one, go on. False: another is
+ * running; it got `hand_over` (a folder or file to open, or NULL), its window came to the front, and this one should
+ * return from main. name: the program's own, the same in every copy.
+ *     if (!ui_only_copy("My app", argc > 1 ? argv[1] : NULL)) return 0;
+ * In the copy that runs, im_second_start is true once for each such start, with what was handed over ("" for nothing),
+ * good until the frame ends. Call it in every frame, outside im_panel's if. */
+bool ui_only_copy(const char *name, const char *hand_over);
+bool im_second_start(ui *u, const char **handed);
+/* Starts this program when the user signs in to Windows, or stops doing so: a line in the user's own list, no
+ * administrator needed. args: what to start it with, as "--hidden", or NULL. False: Windows refused. */
+bool ui_autostart(const char *name, const char *args, bool on);
+bool ui_autostarts(const char *name);        /* it is in that list, for this exe where it is now */
+bool ui_open_url(const char *url);           /* in the user's browser or mail program. Only https://, http:// and mailto: */
 
 /* ---- menus ---- */
 void im_menu(ui *u, const char *title);

@@ -105,6 +105,21 @@ im_label(u, IM_BELOW, IM_FILL, UI_text, a->tab == 0 ? "12 sounds found" : "Nothi
 
 `int`, counted from 0. It only draws the tabs: you decide what to show below them. Pass `NULL` instead of `icons` for text only.
 
+### Tabs with buttons
+
+<img src="widgets/tab_buttons-dark.png" width="276" alt="tabs with buttons, dark theme"> <img src="widgets/tab_buttons-tan.png" width="276" alt="tabs with buttons, tan theme">
+
+```c
+static const char *const names[] = {"Notes", "Chat"};
+static const bool news[] = {false, true};
+im_tabs(u, IM_BELOW, IM_FILL, NULL, names, 2, &a->tab);
+int hit = im_tab_buttons(u, IM_TAB_CLOSE | IM_TAB_ADD, news);
+if (hit == 2) add_tab(a);
+else if (hit >= 0) close_tab(a, hit);
+```
+
+`im_tab_buttons` comes right after `im_tabs`. `IM_TAB_CLOSE` puts an X on each tab, `IM_TAB_ADD` a + after the last one, and the `bool`s put a dot on tabs with something new (`NULL` for no dots). It returns the tab whose X was clicked, the number of tabs for the +, and -1 otherwise. It only tells you: closing and adding is yours to do.
+
 ### Tags
 
 <img src="widgets/tags-dark.png" width="276" alt="tags, dark theme"> <img src="widgets/tags-tan.png" width="276" alt="tags, tan theme">
@@ -240,6 +255,50 @@ im_textbox(u, IM_BELOW, IM_FILL, a->search, sizeof a->search, "Search sounds");
 
 A `char` array, as UTF-8. The last text is a hint, shown while it is empty. One line, with selection, undo, copy and paste, and Japanese input.
 
+### Editor
+
+<img src="widgets/editor-dark.png" width="276" alt="editor, dark theme"> <img src="widgets/editor-tan.png" width="276" alt="editor, tan theme">
+
+```c
+im_editor(u, IM_BELOW, IM_FILL, 84, a->notes, sizeof a->notes, "Notes");
+```
+
+A text box with many lines. Enter starts a new line, long lines go on in the next, and it scrolls. Selecting, copying and undo work as in a text box. Lines end with `\n` in your `char` array. True when the text changed.
+
+### Search box
+
+<img src="widgets/search-dark.png" width="276" alt="search box, dark theme"> <img src="widgets/search-tan.png" width="276" alt="search box, tan theme">
+
+```c
+static const char *const fruit[] = {"Apple", "Apricot", "Banana", "Grape", "Pineapple"};
+int picked;
+if (im_search(u, IM_BELOW, IM_FILL, a->search, sizeof a->search, "Fruit", fruit, 5, &picked)) a->row = picked;
+```
+
+A text box that lists the items with the typed text in them, whatever the case. The mouse, or the arrows and Enter, pick one. It is true when the user picked one: `picked` is its number in your list. It is true too for Enter with none picked: then `picked` is -1 and the `char` array has what was typed. Any number of items; 200 are listed at a time.
+
+### Date and time
+
+<img src="widgets/date-dark.png" width="276" alt="date and time, dark theme"> <img src="widgets/date-tan.png" width="276" alt="date and time, tan theme">
+
+```c
+im_date(u, IM_BELOW, 130, &a->year, &a->month, &a->day);
+im_time(u, IM_RIGHT, &a->hour, &a->minute);
+```
+
+Three `int`s for a date, two for a time in 24 hours. A click or Enter opens the month. The arrow keys change the date by a day or a week, Page Up and Page Down by a month. A time is typed as digits, or changed with the arrows and the wheel. Both are true when the user changed them. Weeks start on the day Windows is set to.
+
+### Markdown
+
+<img src="widgets/markdown-dark.png" width="276" alt="Markdown, dark theme"> <img src="widgets/markdown-tan.png" width="276" alt="Markdown, tan theme">
+
+```c
+static const char *const text = "# Today\n\nMix the **rain** takes, then *listen* once more.\n\n- [x] Record\n- [ ] Cut\n\nSee [the notes](https://example.com).";
+if (im_markdown(u, IM_BELOW, IM_FILL, 196, text)) ui_open_url(im_link(u));
+```
+
+Shows Markdown to read: headings, lists with dots, numbers and tick boxes, bold, italic, code, quotes and links. It scrolls, and its text can be selected with the mouse and copied with Ctrl+C. It is true when a link was clicked, and `im_link` is its address. `ui_open_url` opens it in the user's browser; it refuses everything but `https://`, `http://` and `mailto:`, so a link in a document can never start a program. Tables and pictures are not drawn: they show as they were written.
+
 ### Icon
 
 <img src="widgets/icons-dark.png" width="276" alt="icons, dark theme"> <img src="widgets/icons-tan.png" width="276" alt="icons, tan theme">
@@ -363,6 +422,88 @@ im_tree(u, IM_BELOW, IM_FILL, 108, folders, 4, &a->folder);
 
 The `int` is the selected entry of your array. The number in each entry is its depth, and what is inside a folder follows it. The icon can be `NULL`.
 
+### Buttons in rows
+
+<img src="widgets/row_buttons-dark.png" width="276" alt="buttons in rows, dark theme"> <img src="widgets/row_buttons-tan.png" width="276" alt="buttons in rows, tan theme">
+
+```c
+static const ui_column columns[] = {{"Sound", 0, false}};
+static const char *const icons[] = {"play", "trash"}, *const tips[] = {"Play", "Delete"};
+int row;
+im_list(u, IM_BELOW, IM_FILL, 104, columns, 1, 5, sound_cell, a, &a->row);
+int hit = im_row_buttons(u, icons, tips, 2, &row);
+if (hit == 0) play(a);
+if (hit == 1) a->selected[row] = false;
+```
+
+After a list, tree or table: up to 8 small icons at the right end of the row the mouse is on. It returns the number of the icon that was clicked, with its row in `row`, and -1 otherwise. The click does not select the row.
+
+### Table
+
+<img src="widgets/table-dark.png" width="276" alt="table, dark theme"> <img src="widgets/table-tan.png" width="276" alt="table, tan theme">
+
+```c
+static void cost_cells(int row, int col, im_cell *c, void *data) {
+    const app *a = data;
+    if (col == 0) snprintf(c->text, sizeof c->text, "%s", a->costs[row].what);
+    else if (col == 1) c->number = a->costs[row].amount;
+    else c->number = a->costs[row].paid;
+}
+
+static const im_col columns[] = {{.title = "What", .type = IM_COL_TEXT},
+                                 {.title = "Cost", .width = 84, .type = IM_COL_MONEY, .total = true, .unit = "$"},
+                                 {.title = "Paid", .width = 44, .type = IM_COL_CHECK}};
+im_edit e;
+if (im_table(u, IM_BELOW, IM_FILL, 130, columns, 3, a->ncosts, cost_cells, a, IM_TABLE_ADD, &a->row, &e)) {
+    if (e.added) a->ncosts++; /* a new row of yours, empty: e.row is its number */
+    if (e.col == 0) snprintf(a->costs[e.row].what, sizeof a->costs[e.row].what, "%s", e.cell.text);
+    else if (e.col == 1) a->costs[e.row].amount = e.cell.number;
+    else a->costs[e.row].paid = e.cell.number != 0;
+}
+```
+
+A list whose cells are changed where they are. You keep the rows: the table asks your function for each cell it shows, and `im_table` is true when the user changed one. `e` says which cell and its new value, and you store it.
+
+| Column type | The cell's value | How it is changed |
+| --- | --- | --- |
+| `IM_COL_TEXT` | `text` | typed |
+| `IM_COL_NUMBER` | `number` | typed; what is not a number is not kept |
+| `IM_COL_MONEY` | `number`, shown as 1,234.50 after its `unit` | typed, with or without the unit and commas |
+| `IM_COL_DATE` | `year`, `month`, `day` | picked from a month |
+| `IM_COL_CHOICE` | `number`: which of the column's `choices` | picked from a list |
+| `IM_COL_CHECK` | `number`: 1 or 0 | a click or Space |
+
+The arrows move from cell to cell. Enter, F2, a double click or just typing changes a cell; Enter keeps it and goes down, Tab goes right, Esc leaves it as it was. Delete empties a cell. `.total` adds a row below the others with the column's sum, and `.fixed` makes a column that is only shown. With `IM_TABLE_ADD` there is an empty row at the end: typing into it gives `e.added`, and then `e.row` is your number of rows, so make room for one more first. Make sure your array has that room.
+
+## Charts
+
+### Line chart
+
+<img src="widgets/line_chart-dark.png" width="276" alt="line chart, dark theme"> <img src="widgets/line_chart-tan.png" width="276" alt="line chart, tan theme">
+
+```c
+static const float worked[] = {120, 132, 128, 150, 161, 158, 170, 149, 166, 172, 180, 151};
+static const float planned[] = {140, 140, 140, 150, 150, 150, 160, 160, 160, 160, 160, 160};
+static const char *const months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+const im_series series[] = {{"Worked", worked, 12, 0}, {"Planned", planned, 12, 0}};
+im_line_chart(u, IM_BELOW, IM_FILL, 130, series, 2, months);
+```
+
+Lines over time: each series is a name, its `float`s, how many, and a color (0 for one of the theme's). The numbers at the left are chosen to hold all values. `NAN` leaves a gap in a line. Where the mouse is, a box shows the values. It returns that place, counted from 0, or -1. Pass `NULL` instead of `months` for no labels. Up to 12 series.
+
+### Bar chart
+
+<img src="widgets/bar_chart-dark.png" width="276" alt="bar chart, dark theme"> <img src="widgets/bar_chart-tan.png" width="276" alt="bar chart, tan theme">
+
+```c
+static const float hours[] = {6, 8, 7.5f, 4, 9};
+static const char *const days[] = {"Mon", "Tue", "Wed", "Thu", "Fri"};
+int day = im_bar_chart(u, IM_BELOW, IM_FILL, 120, hours, days, 5, 7.5f);
+if (day >= 0) a->row = day;
+```
+
+Bars from zero, and a dashed line at the target, here 7.5. The bars that reach it have the theme's key color. Pass 0 for no target. It returns the bar the mouse is on, or -1.
+
 ## Menus
 
 ### Menu bar
@@ -468,6 +609,22 @@ A panel that opens when you set its `bool`, in the middle and in front. Esc and 
 
 Put your app's shortcuts before the first panel, and the dialog's own ones inside its `if`.
 
+### Asking first
+
+<img src="widgets/confirm-dark.png" width="276" alt="asking first, dark theme"> <img src="widgets/confirm-tan.png" width="276" alt="asking first, tan theme">
+
+```c
+if (im_icon_button(u, IM_BELOW, "trash", "Delete")) im_confirm(u, "delete", "Delete Rain.wav? It cannot be brought back.", "trash", "Delete");
+```
+
+A short question in front of everything, with a button that says yes (its icon and text are the last two parameters) and one to cancel. Enter says yes, Esc cancels.
+
+```c
+if (im_confirmed(u, "delete")) a->plays = 0;
+```
+
+`im_confirmed` is true once, in a later frame, when the user said yes. Call it in every frame with the same id.
+
 ### Placed by your code
 
 <img src="widgets/placed-dark.png" width="276" alt="placed by code, dark theme"> <img src="widgets/placed-tan.png" width="276" alt="placed by code, tan theme">
@@ -488,6 +645,34 @@ if (im_area(u, "sound", right)) {
 `im_area` is a plain part of the window, for toolbars and side bars. `ui_body` is the room there is, without the title bar and menus. The user cannot move it, and the layout file leaves it out.
 
 For a panel with a title at an exact place, call `im_place(u, where)` before `im_panel`, in every frame.
+
+### Scrolling
+
+<img src="widgets/scrolling-dark.png" width="276" alt="scrolling, dark theme"> <img src="widgets/scrolling-tan.png" width="276" alt="scrolling, tan theme">
+
+```c
+static const char *const names[] = {"Bass", "Drums", "Guitar", "Keys", "Strings", "Voice", "Choir", "Rain"};
+if (im_area(u, "tracks", ui_body(u))) {
+    im_scroll(u);
+    for (int i = 0; i < 8; i++) im_checkbox(u, IM_BELOW, IM_FIT, names[i], &a->tracks[i]);
+}
+```
+
+`im_scroll`, right after `im_panel`, `im_area` or `im_dialog`: when the widgets are taller than it, it scrolls, with the wheel and a slim bar at its right edge. Tab scrolls to the widget it reaches. `im_show(u)` after a widget scrolls until that widget is in view: call it when you want that, not in every frame.
+
+### Splitter
+
+<img src="widgets/splitter-dark.png" width="276" alt="splitter, dark theme"> <img src="widgets/splitter-tan.png" width="276" alt="splitter, tan theme">
+
+```c
+ui_rect left, right;
+im_splitter(u, "split", ui_body(u), false, &a->split, &left, &right);
+
+if (im_area(u, "files", left)) im_label(u, IM_BELOW, IM_FILL, UI_text, "Files");
+if (im_area(u, "preview", right)) im_label(u, IM_BELOW, IM_FILL, UI_text, "Preview");
+```
+
+A bar to drag between two parts of a rectangle: side by side, or one above the other with `true`. The `float` is how wide the first part is; set it once to start with. `left` and `right` are the two parts, for `im_area` or `im_place`. It is true when the user moved it. The layout file remembers it as a line like `split = 240`, which `ui_save_layout` keeps up to date once it is there.
 
 ## More
 
@@ -587,6 +772,28 @@ im_cursor(u, m.held ? UI_MOVE : UI_HAND);
 
 Like your own widget, but it gets the whole mouse: presses, drags, double clicks, the middle button, right clicks and the wheel. `pan_x` and `pan_y` are drags with the right or middle button. It returns true when one of those happened, and [im.h](../src/im.h) lists what `im_mouse` tells you. `im_cursor` sets the mouse pointer over any widget.
 
+### Keys for a canvas
+
+```c
+im_mouse m;
+im_keys k;
+im_canvas(u, IM_BELOW, IM_FILL, 120, draw_screen, a, &m);
+if (im_canvas_keys(u, &k)) {
+    if (k.text) typed(a, k.text);
+    else pressed(a, k.key, k.mods);
+}
+```
+
+`im_canvas_keys`, right after `im_canvas`, makes it take the keyboard: a click on it gives it every key, before `im_key`, Tab and the menus' shortcuts. This is for an editor or a terminal of your own. What types comes as `text` (UTF-8; Japanese arrives when it is finished), everything else as `key` with `mods`: Enter, Tab, Esc, the arrows, Ctrl+C, F5. Only Alt+F4 and Alt+Space stay with Windows. `k.focused` says whether it has the keyboard now. A click elsewhere or `im_focus_none` gives the keyboard back.
+
+### Picture from a file
+
+```c
+im_picture(u, IM_BELOW, IM_FILL, 120, a->path);
+```
+
+Shows a picture file as large as fits: PNG, JPEG, GIF, BMP, TIFF, and what Windows has a codec for (HEIC, WebP). Photos come upright. The file is read the first time and kept, the latest 48 pictures; one that changes is read again. In your own widget or canvas, `ui_draw_picture_file` draws one the same way with a `ui_pose`, and `ui_picture_load` gives you a `ui_picture` to keep.
+
 ### Shortcuts
 
 ```c
@@ -616,6 +823,32 @@ for (const char *path; (path = im_dropped(u));) open_file(a, path);
 ```
 
 Files and folders the user drags onto the window. The text is only valid in this frame, so copy what you keep.
+
+### Choosing a file or folder
+
+<img src="widgets/choose_file-dark.png" width="276" alt="choosing a file, dark theme"> <img src="widgets/choose_file-tan.png" width="276" alt="choosing a file, tan theme">
+
+```c
+if (im_icon_button(u, IM_BELOW, "open", "Open")) im_pick_file(u, "open", "Open a picture", NULL, "Pictures|*.png;*.jpg|All files|*.*");
+im_label(u, IM_RIGHT, IM_FILL, UI_text_dim, a->search[0] ? a->search : "Nothing open");
+```
+
+Windows' own dialog, which opens after this frame. `im_pick_folder` is the same for a folder, without the kinds of files. The `NULL` is the folder to start in: here, the one Windows remembers.
+
+```c
+const char *path = im_picked(u, "open");
+if (path) open_file(a, path);
+```
+
+`im_picked` gives the path once, in a later frame, and nothing if the user changed their mind. Call it in every frame with the same id and outside of any panel, or a closed panel misses it. Copy what you keep.
+
+### Copying text
+
+```c
+if (im_key(u, 'C', UI_CTRL)) im_copy_text(u, a->name);
+```
+
+Puts text on the clipboard. Text boxes already do this for what is selected in them.
 
 ### Closing
 
@@ -650,6 +883,57 @@ if (im_dialog(u, "quit", "Quit", 240, 0, UI_MODAL, 0xff5a5a, &a->asking)) {
 
 Its icon is the first one in your exe's resources.
 
+### Terminal
+
+```c
+if (im_icon_button(u, IM_BELOW, "play", "Start") && !a->term) a->term = im_term_start(u, NULL, NULL);
+if (a->term) im_terminal(u, IM_BELOW, IM_FILL, 300, a->term);
+if (a->term && !im_term_running(a->term, NULL)) im_term_stop(a->term), a->term = NULL;
+```
+
+Runs a program and shows its screen, as a console window would. `im_term_start` takes the command with its arguments (`NULL` for the user's shell) and the folder to start in, and gives `NULL` when it cannot start. The program runs on while its terminal is not shown, so a tab can be hidden. `im_term_stop` ends it and frees it.
+
+A click gives it the keyboard, and then every key goes to the program. Colors, full-screen programs and Japanese work, and 5000 lines stay to scroll back through with the wheel or Shift+Page Up. Dragging selects. Ctrl+C copies what is selected, and is the program's own Ctrl+C when nothing is; Ctrl+Shift+C always copies; Ctrl+V pastes; a right click does either. `im_term_send` types text for you, and `im_term_title` is what the program calls its window. It needs Windows 10 from version 1809.
+
+### Tray icon
+
+```c
+im_tray(u, "My app");
+if (im_item(u, "Open", NULL) || im_tray_clicked(u)) im_window_show(u, true);
+if (im_tick(u, "Start with Windows", ui_autostarts("My app"))) ui_autostart("My app", "--hidden", !ui_autostarts("My app"));
+im_menu_line(u);
+if (im_item(u, "Quit", NULL)) ui_quit(u);
+if (im_closing(u)) im_window_show(u, false);
+```
+
+An icon beside the clock, for as long as `im_tray` is called in each frame. The menu calls that follow are its right-click menu. `im_tray_clicked` is true once for a left click. `im_window_show(u, false)` hides the window and its taskbar button while the program runs on; here the X does that. Call these before the first panel.
+
+`ui_autostart` starts the program when the user signs in to Windows, with the arguments you give, or stops doing so. It is a line in the user's own list, and needs no administrator. `ui_autostarts` says whether it is on.
+
+### Notifications
+
+```c
+if (im_icon_button(u, IM_BELOW, "save", "Export")) im_notify(u, "Export finished", a->name);
+if (im_notify_clicked(u)) im_window_show(u, true);
+```
+
+A notification from Windows with a title, a text and the program's icon. It needs no tray icon of yours. Windows may keep it quiet, so never rely on the user having seen it.
+
+### One running copy
+
+```c
+if (!ui_only_copy("My app", argc > 1 ? argv[1] : NULL)) return 0;
+```
+
+First in `main`, before anything else. It is true in the first copy. In a second one it is false: the first copy's window comes to the front and gets the text, here a file to open, and the second one leaves.
+
+```c
+const char *handed;
+if (im_second_start(u, &handed) && handed[0]) open_file(a, handed);
+```
+
+In the copy that runs, `im_second_start` is true once for each such start. Call it in every frame, before the first panel.
+
 ### Everything else
 
 | Function | What it does |
@@ -665,7 +949,9 @@ Its icon is the first one in your exe's resources.
 | `im_wake` | From a thread of your own: run a frame soon |
 | `im_mouse_at`, `im_follow_mouse` | Where the mouse is in the window; runs the frame function whenever it moves |
 | `im_menu_open` | Whether a menu or drop-down list is open |
-| `im_later` | Runs a function after this frame. Open system dialogs in one, such as the one for choosing a file |
+| `im_later` | Runs a function after this frame. Open a system dialog of your own in one |
+| `im_show` | After a widget in a panel that scrolls: scrolls until it is in view |
+| `im_term_send`, `im_term_title` | Types text into a terminal's program; what the program calls its window |
 | `im_last`, `im_panel_where` | For tests: the widget just called, and where a panel is |
 
 [im.h](../src/im.h) has every function with its exact parameters.

@@ -153,6 +153,13 @@ typedef struct ui_pose {
     bool sharp;                         /* hard pixel edges instead of smooth scaling */
 } ui_pose;
 void ui_draw_picture(ui *u, ui_rect r, ui_picture *p, const ui_pose *pose); /* only inside r. pose NULL: fits in r */
+/* From a file: PNG, JPEG, GIF, BMP, TIFF, and what Windows has a codec for (HEIC, WebP). Photos come upright. NULL: it could
+ * not be read. Reading a large photo takes a moment: in an im_job you may not call this, so there use a decoder of your own. */
+ui_picture *ui_picture_load(ui *u, const char *path);
+void ui_picture_size(const ui_picture *p, int *w, int *h);
+/* Or just draw the file: it is read the first time and kept, the latest 48 pictures. A file that changes is read again. */
+void ui_draw_picture_file(ui *u, ui_rect r, const char *path, const ui_pose *pose);
+bool ui_picture_file_size(ui *u, const char *path, int *w, int *h); /* false: it cannot be read */
 
 /* ---- input, what the OS window feeds in; tests call these directly ---- */
 enum { UI_SHIFT = 1, UI_CTRL = 2, UI_ALT = 4,

@@ -51,7 +51,7 @@ It is young (0.x): function names may still change between versions. [DESIGN.md]
 include(FetchContent)
 FetchContent_Declare(hina_imui
     GIT_REPOSITORY https://github.com/Hinaichigo25/hina-imui.git
-    GIT_TAG v0.5.1)
+    GIT_TAG v0.5.2)
 FetchContent_MakeAvailable(hina_imui)
 
 target_link_libraries(myapp PRIVATE hina::imui)

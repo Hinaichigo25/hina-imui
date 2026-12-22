@@ -16,6 +16,7 @@ static void forget(ui *u, ui_w *w) {
     if (u->capture == w) u->capture = NULL;
     if (u->pan == w) u->pan = NULL;
     if (u->drop == w) u->drop = NULL;
+    if (u->over == w) u->over = NULL;
 }
 static void panel_end(ui *u);
 static void center_dialogs(ui *u) {
@@ -46,6 +47,7 @@ static void pass(ui *u, double seconds) {
     m->at = m->opened = false, m->due = 0, m->in = 0;
     u->animate = false;
     m->fn(u, m->app);
+    ui_confirm_frame(u);
     panel_end(u);
     for (int i = 0; i < u->npanels; i++) { /* what was not called is not shown */
         ui_panel *p = u->panels[i];
@@ -82,7 +84,7 @@ void ui_frame_now(ui *u) {
 }
 bool ui_shortcut(ui *u, int vk, int mods) {
     struct im *m = &u->im;
-    if (!m->fn || m->busy || !m->keys || (u->focus && u->focus->comp)) return false;
+    if (!m->fn || m->busy || !m->keys || (u->focus && u->focus->comp) || (u->focus && u->focus->editing)) return false;
     m->kind = EV_KEY, m->key = vk, m->key_mods = mods, m->key_taken = false;
     pass(u, passed(u));
     m->kind = EV_NONE;
@@ -90,6 +92,23 @@ bool ui_shortcut(ui *u, int vk, int mods) {
     u->dirty = true;
     settle(u);
     return true;
+}
+void ui_keys_event(ui_w *w, int vk, int mods, const char *text) {
+    ui *u = w->p->u;
+    u->im.key = vk, u->im.key_mods = mods, u->im.typed = text;
+    ui_event(u, EV_KEYS, w);
+    u->im.typed = NULL;
+}
+void ui_tell(ui *u, const char *what, const char *text) {
+    u->im.told = text, u->im.told_taken = false;
+    ui_event(u, EV_TOLD, what);
+    u->im.told = NULL;
+}
+bool ui_told(ui *u, const char *what, const char **text) {
+    struct im *m = &u->im;
+    if (m->kind != EV_TOLD || m->told_taken || strcmp(what, m->what)) return false;
+    if (text) *text = m->told;
+    return m->told_taken = true;
 }
 void ui_mouse_event(ui_w *w, int what, float x, float y) {
     ui *u = w->p->u;
@@ -151,8 +170,9 @@ void im_again_in(ui *u, double s) {
 }
 
 /* ---- keys, files and the mouse ---- */
-static bool text_uses(int vk, int mods) {
+static bool text_uses(const ui_w *w, int vk, int mods) {
     bool ctrl = mods & UI_CTRL && !(mods & UI_ALT);
+    if (w->lines && (vk == VK_RETURN || vk == VK_PRIOR || vk == VK_NEXT)) return true;
     if ((vk >= VK_LEFT && vk <= VK_DOWN) || vk == VK_HOME || vk == VK_END || vk == VK_BACK || vk == VK_DELETE || vk == VK_TAB) return true;
     if (ctrl) return vk == 'A' || vk == 'C' || vk == 'V' || vk == 'X' || vk == 'Y' || vk == 'Z';
     if (mods & UI_ALT && !(mods & UI_CTRL)) return false; /* both together is AltGr, which types */
@@ -171,7 +191,7 @@ bool im_key(ui *u, int key, int mods) {
     int held = m->key_mods & all, want = mods & all;
     m->keys = true;
     if (m->kind != EV_KEY || m->key_taken || shut_out(u) || m->key != key || (mods & UI_ANY ? (held & want) != want || (held ^ want) & UI_ALT : held != want)) return false;
-    if (u->focus && u->focus->enabled && (u->focus->kind->types ? text_uses(key, held) : u->by_tab && widget_uses(key, held))) return false;
+    if (u->focus && u->focus->enabled && (ui_types(u->focus) ? text_uses(u->focus, key, held) : u->by_tab && widget_uses(key, held))) return false;
     m->key_taken = true;
     return mods & UI_REPEAT || !(m->key_mods & UI_REPEAT); /* a held key is still not for the widgets */
 }
@@ -282,7 +302,22 @@ static void panel_end(ui *u) {
     line_end(u);
     if (u->im.fit_w) fit(u, &p->dw, &p->base.w, fmaxf(u->im.flow.widest + PAD, ceilf(ui_text_width(u, p->title)) + 72));
     if (u->im.fit_h) fit(u, &p->dh, &p->base.h, ui_title_h(p) + u->im.flow.bottom + PAD);
-    u->im.panel = NULL;
+    float content = p->scrolls == u->im.serial ? u->im.flow.bottom + PAD : 0;
+    if (content != p->content) p->content = content, u->dirty = true;
+    if (content > 0 && p->show) { /* im_show, now that the height of everything is known */
+        float h = ui_panel_body(p).h, y = p->scroll;
+        if (p->show_to > y + h) y = p->show_to - h;
+        if (p->show_from < y) y = p->show_from;
+        ui_panel_scroll_to(p, y);
+    }
+    ui_panel_scroll_to(p, content > 0 ? p->scroll : 0);
+    p->show = false, u->im.panel = NULL;
+}
+void im_scroll(ui *u) { u->im.panel->scrolls = u->im.serial; }
+void im_show(ui *u) {
+    ui_panel *p = u->im.panel;
+    const ui_w *n = u->im.last;
+    if (n) p->show = true, p->show_from = n->r.y - PAD, p->show_to = n->r.y + n->r.h + PAD;
 }
 /* Turns IM_BELOW, IM_RIGHT and IM_FILL into numbers. */
 static void place(ui *u, float *x, float *y, float *w, float *h, int *stick) {

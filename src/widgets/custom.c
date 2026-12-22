@@ -30,7 +30,7 @@ bool im_canvas(ui *u, im_pos pos, float w, float h, ui_draw_fn draw, void *ud, i
     const struct im *m = &u->im;
     bool now;
     ui_w *n = ui_w_get(u, &custom, pos, w, h, ud, "canvas", &now);
-    n->draw = draw, n->inert = false, n->canvas = true;
+    n->draw = draw, n->inert = false, n->canvas = true, n->keys = false;
     SET(n->ud, ud);
     now = m->kind == EV_MOUSE && m->what == n;
     ui_rect r = ui_w_rect(n);
@@ -47,5 +47,14 @@ bool im_canvas(ui *u, im_pos pos, float w, float h, ui_draw_fn draw, void *ud, i
     case MOUSE_PAN: out->pan_x = m->mouse_x, out->pan_y = m->mouse_y; break;
     case MOUSE_WHEEL: out->wheel = m->mouse_y; break;
     }
+    return true;
+}
+bool im_canvas_keys(ui *u, im_keys *out) {
+    const struct im *m = &u->im;
+    ui_w *n = m->last;
+    n->keys = true;
+    *out = (im_keys){.focused = u->focus == n};
+    if (m->kind != EV_KEYS || m->what != n) return false;
+    out->key = m->key, out->mods = m->key_mods, out->text = m->typed;
     return true;
 }

@@ -649,7 +649,7 @@ static void draw_widget(ui *u, ui_w *w) {
     u->behind = C(u, UI_window);
     w->kind->draw(u, w, &l);
     u->alpha = u->faded = 1;
-    if (u->focus == w && u->focus_ring && !w->kind->types) ui_frame(u, inset(l.r, -2), C(u, UI_text_key));
+    if (u->focus == w && u->focus_ring && !w->kind->types && !w->keys) ui_frame(u, inset(l.r, -2), C(u, UI_text_key));
 }
 
 /* The same boxes on panels and on the app's own title bar. */
@@ -686,10 +686,14 @@ static void draw_panel(ui *u, ui_panel *p) {
     if (u->th.shadow > 0) ui_fill(u, (ui_rect){r.x + u->th.shadow, r.y + u->th.shadow, r.w, r.h}, C(u, UI_outline));
     ui_fill(u, r, C(u, UI_window));
     if (!p->collapsed) {
-        ui_clip(u, r);
-        for (ui_w *w = p->first; w; w = w->next)
-            if (!w->hidden) draw_widget(u, w);
+        ui_rect in = p->content > 0 ? ui_panel_body(p) : r, th = ui_panel_thumb(p);
+        ui_clip(u, in);
+        for (ui_w *w = p->first; w; w = w->next) {
+            ui_rect q = w->hidden ? (ui_rect){0} : ui_w_rect(w);
+            if (!w->hidden && q.y < in.y + in.h && q.y + q.h > in.y) draw_widget(u, w); /* a long scrolled panel has most of them out of view */
+        }
         ui_unclip(u);
+        if (th.h > 0) ui_fill(u, th, C(u, u->bar_p == p ? UI_active : UI_edge));
     }
     if (!(p->flags & UI_NO_TITLE)) draw_title(u, p, r, act);
     ui_frame(u, r, C(u, act ? UI_active : UI_outline));
@@ -823,6 +827,7 @@ void ui_paint(ui *u, ID2D1RenderTarget *rt) {
     draw_border(u);
     draw_popup(u, 0);
     if (ui_pop_sub(u)) draw_popup(u, ui_pop_sub(u));
+    if (u->over && u->over->kind->over) u->over->kind->over(u, u->over);
     if (u->tip_on && u->tip[0]) {
         float w = fminf(fminf(ceilf(ui_text_width(u, u->tip)) + 1, 360), u->w - 22), line = u->th.row_height, h = ui_text_height(u, u->tip, w);
         bool one = h < line * 1.5f;

@@ -301,6 +301,7 @@ static bool layout_get(const void *ctx, const char *k, char *out, size_t cap) {
     const ui *u = ctx;
     for (int i = 0; i < u->npanels; i++) {
         const ui_panel *p = u->panels[i];
+        if (!strcmp(p->id, k) && p->split > 0) return snprintf(out, cap, "%g", (double)p->split), true; /* an im_splitter */
         if (strcmp(p->id, k) || p->fixed || p->flags & UI_DIALOG) continue;
         int n = snprintf(out, cap, "%g %g %g %g", (double)p->base.x, (double)p->base.y, (double)p->base.w, (double)p->base.h);
         for (int s = 0; s < 4; s++)
@@ -332,7 +333,11 @@ void ui_layout_load(ui *u, ui_panel *only) {
                 if (!only) u->base_w = a, u->base_h = b;
             }
             else if (!strcmp(k, "min") && sscanf(v, "%f %f", &a, &b) == 2) u->min_w = a, u->min_h = b;
-            else if (sscanf(v, "%f %f %f %f", &a, &b, &c, &d) == 4 && c >= 20 && d >= 10)
+            else if (sscanf(v, "%f %f %f %f", &a, &b, &c, &d) == 1 && a > 0) { /* where an im_splitter is */
+                for (int i = 0; i < u->npanels; i++)
+                    if (!strcmp(u->panels[i]->id, k) && (!only || u->panels[i] == only) && u->panels[i]->split != a)
+                        u->panels[i]->split = a, u->panels[i]->split_news = true;
+            } else if (sscanf(v, "%f %f %f %f", &a, &b, &c, &d) == 4 && c >= 20 && d >= 10)
                 for (int i = 0; i < u->npanels; i++) {
                     ui_panel *q = u->panels[i];
                     if (strcmp(q->id, k) || q->fixed || q->flags & UI_DIALOG || (only && q != only)) continue;

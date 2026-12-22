@@ -2,9 +2,30 @@
 
 The middle number goes up when an app may have to change its code, the last one when it does not.
 
-## Not released yet
+## 0.5.2
 
 - Large pictures with transparency load faster: 24 megapixels in 83 ms instead of 127. They look the same.
+- `im_pick_file` and `im_pick_folder`: Windows' own dialogs for choosing a file or folder. `im_picked` gives the path.
+- `im_copy_text`: text to the clipboard. Copying, also from a text box, now tries again when another program is using the clipboard.
+- `im_scroll`: a panel, area or dialog scrolls when its widgets are taller than it. `im_show` scrolls to a widget.
+- `im_splitter`: a bar to drag between two parts of the window. The layout file remembers where it is.
+- `im_confirm` and `im_confirmed`: a short question with a yes and a cancel button, in one line each.
+- `im_tab_buttons`: an X on each tab, a + after the last, and a dot for something new.
+- `im_row_buttons`: small icons at the end of the row under the mouse, in lists, trees and tables.
+- `im_canvas_keys`: a canvas takes the whole keyboard, for an editor or a terminal of your own.
+- `im_picture`, `ui_draw_picture_file` and `ui_picture_load`: pictures straight from PNG, JPEG and other files.
+- `im_editor`: a text box with many lines. `im_search`: a text box that lists what fits the typed text.
+- `im_date` and `im_time`: a date picked from a month, and a time.
+- `im_table`: a list whose cells are typed in, ticked or picked where they are, with money, dates, choices, a totals row
+  and a row for adding.
+- `im_line_chart` and `im_bar_chart`: lines over time and bars against a target, with the values at the mouse.
+- `im_markdown`: Markdown to read, with links to click and text to select. `ui_open_url` opens web and mail links.
+- `im_terminal`: runs a program and shows its screen, with colors, selection, pasting and lines to scroll back through.
+- Outside the window: `im_tray` (an icon beside the clock with a menu), `im_window_show`, `im_notify`, `ui_only_copy` with
+  `im_second_start` (one running copy that gets what a second start was given), and `ui_autostart` (start with Windows).
+- New icons: `add`, `ok`, `cancel`, `date`.
+- New files: `src/ui_dialog.c`, `src/ui_shell.c`, `src/ui_term.c`, and in `src/widgets`: `chart.c`, `confirm.c`, `date.c`,
+  `markdown.c`, `picture.c`, `splitter.c`, `table.c`, `terminal.c`. If you build without CMake, compile them too.
 
 ## 0.5.1
 

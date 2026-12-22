@@ -68,6 +68,14 @@ struct ui_kind {
     bool quiet;                                      /* im_focus draws no frame around it */
     bool plain;                                      /* keeps nothing between frames, so any old one may become a new one */
     bool through;                                    /* the mouse does not notice it, unless it has an im_tip */
+    /* for the few that need them */
+    void (*typed)(ui *u, ui_w *w, const WCHAR *s);   /* text from the keyboard, for one with `types` or one that is `editing` */
+    void (*composed)(ui *u, ui_w *w, const WCHAR *s, int caret); /* unfinished IME text */
+    void (*pick)(ui *u, ui_w *w, int i);             /* row i of its open drop-down list was clicked, instead of becoming its value */
+    ui_rect (*field)(const ui_w *w);                 /* where its text is typed and its list drops down, if not all of it */
+    void (*cell)(ui *u, ui_w *w, ui_rect c, int row, int col, int state); /* lists: draws a cell */
+    void (*over)(ui *u, ui_w *w);                    /* draws what it has open on top of everything (u->over), such as a calendar */
+    bool (*over_press)(ui *u, ui_w *w, float x, float y); /* a click while that is open. false: not on it, so it closes */
 };
 
 struct ui_w {
@@ -113,6 +121,19 @@ struct ui_w {
     edit_state undo[UNDO_MAX];
     int nundo, undo_at;
     bool typing; /* the last edit was typing, so it joins the same undo step */
+    bool lines;                /* a text box with many lines */
+    bool editing;              /* a table with a cell that is being typed into */
+    IDWriteTextLayout *lay;    /* many lines, ready to draw: kept until the text or the width changes */
+    float lay_w, lay_px;
+    char *mirror;              /* the text as the app last had it, when it can be long */
+    bool keys;                 /* a canvas that takes the keyboard */
+    int hit, hit_row;          /* EV_PART: which small button inside it was clicked, and in which row */
+    const char *const *row_icons, *const *row_tips; /* im_row_buttons */
+    int nrow_icons;
+    int tab_flags;             /* im_tab_buttons */
+    const bool *dots;
+    float foot;                /* lists: room kept free below the rows */
+    void *more;                /* what only its kind has; its `freed` frees it */
     bool flow;                 /* placed with IM_BELOW or IM_RIGHT */
     uintptr_t key;             /* what such a widget is recognized by, 0 for only its place */
     bool hidden, fresh;        /* not called in the last frame; made in this one */
@@ -137,6 +158,12 @@ struct ui_panel {
     ui_w *back;                /* a modal one: where the keyboard was before */
     bool back_tab;
     float lines[LINES_MAX];    /* height of each line of placed widgets, as of the last pass */
+    unsigned scrolls;          /* frame in which im_scroll was last called for it */
+    float scroll, content;     /* how far it is scrolled, and how tall its widgets are together: 0 while it does not scroll */
+    float split;               /* im_splitter: where the bar is, for the layout file; */
+    bool split_news;           /* and that file has another place for it */
+    bool show;                 /* im_show: scroll until this part is in view */
+    float show_from, show_to;
 };
 
 /* g: the shape. inner, outer: its outline, split into the part against other shapes and the part around the whole icon */
@@ -148,7 +175,11 @@ typedef struct watched { char path[PATH_CAP]; FILETIME t; } watched;
 bool ui_wide(const char *utf8, WCHAR *out, int cap); /* false when it does not fit */
 bool ui_file_time(const char *path, FILETIME *t);
 
-enum { EV_NONE, EV_CHANGE, EV_SORT, EV_ITEM, EV_MOUSE, EV_KEY, EV_DROP, EV_ROW, EV_CLOSE };
+enum { EV_NONE, EV_CHANGE, EV_SORT, EV_ITEM, EV_MOUSE, EV_KEY, EV_DROP, EV_ROW, EV_CLOSE, EV_PICK,
+       EV_PART,  /* a small button inside a widget: w->hit, w->hit_row */
+       EV_KEYS,  /* a key or text for a canvas that takes the keyboard */
+       EV_EDIT,  /* a table's cell got a new value */
+       EV_TOLD }; /* something outside the window happened: what is its name, as in ui_tell */
 enum { MOUSE_DOWN, MOUSE_UP, MOUSE_DRAG, MOUSE_DOUBLE, MOUSE_MIDDLE, MOUSE_WHEEL, MOUSE_RIGHT, MOUSE_PAN }; /* EV_MOUSE */
 #define LATER_MAX 8
 typedef struct im_job im_job;
@@ -182,7 +213,10 @@ struct im {                    /* im.c */
     } flow;
     int mouse;                 /* EV_MOUSE: what happened, and how far */
     float mouse_x, mouse_y;
-    int key, key_mods;         /* EV_KEY */
+    int key, key_mods;         /* EV_KEY, EV_KEYS */
+    const char *typed;         /* EV_KEYS: text instead of a key */
+    const char *told;          /* EV_TOLD: text that came with it */
+    bool told_taken;
     bool key_taken;            /* by an im_key */
     bool closes;               /* im_closing was called at some time: the app decides */
     bool keys, drops, follow;  /* the last pass called im_key, im_dropped, im_follow_mouse */
@@ -190,6 +224,11 @@ struct im {                    /* im.c */
     int npaths;
     struct { void (*fn)(void *data); void *data; } later[LATER_MAX];
     int nlater;
+    struct im_ask { char id[48], icon[32], yes[64], *text; bool open; unsigned answered; } confirm; /* im_confirm. answered: in which frame */
+    struct ui_ask *ask;        /* a file or folder dialog to open after this frame */
+    bool asking;               /* it is open */
+    const char *picked;        /* EV_PICK: the path, */
+    bool pick_taken;           /* and whether im_picked gave it already */
     bool more;                 /* this pass took a job's result: run another so everything shows it */
     im_job *jobs;
     double wake_t;             /* how long a wake has waited for a repaint */
@@ -248,6 +287,9 @@ struct ui {
     ui_w *open_w;              /* whose right-click menu it is */
     int pop_first[2];          /* rows scrolled away at the top: in the menu or drop-down, in its submenu */
     ui_w *drop;                /* or open drop-down */
+    ui_w *over;                /* or a widget with something of its own open, see ui_kind.over */
+    ui_panel *bar_p;           /* panel whose scroll bar is being dragged */
+    float bar_grab;
     ui_menu *popups[12];
     int npopups;
     float pop_x, pop_y;
@@ -282,6 +324,10 @@ struct ui {
     ID2D1SolidColorBrush *br;
     float alpha, faded;        /* faded: what full opacity is for this widget */
     ui_picture *pictures;
+    struct im_term *terms;     /* the terminals that run, see widgets/terminal.c */
+    struct ui_shell *shell;    /* the tray icon and what goes with it, see ui_shell.c. NULL until asked for */
+    struct kept_file *files;   /* pictures from files, see ui_pic.c */
+    unsigned file_clock;
     icon *icons[64];
     int nicons;
 
@@ -306,6 +352,33 @@ ui_rgb ui_outline_of(const ui *u, ui_rgb c, ui_rgb against); /* a lighter or dar
 /* ui_pic.c */
 void ui_pictures_drop(ui *u, const void *target); /* forgets what they have on this render target */
 void ui_pictures_free(ui *u);
+/* widgets/terminal.c */
+void ui_terms_free(ui *u);
+/* ui_shell.c */
+void ui_shell_free(ui *u);
+void ui_shell_follow(ui *u);
+void ui_shell_close(ui *u);
+bool ui_shell_proc(ui *u, HWND h, UINT m, WPARAM wp, LPARAM lp, LRESULT *out);
+HMENU ui_tray_menu(ui *u);
+void ui_tray_pick(ui *u, int id);
+void ui_window_front(HWND h);
+void ui_copy_window(HWND h);
+bool ui_only_copy_wait(const char *name, const char *hand_over, int wait_ms);
+void ui_only_copy_end(void);
+bool ui_autostart_in(const WCHAR *key, const char *name, const char *args, bool on);
+bool ui_autostarts_in(const WCHAR *key, const char *name);
+bool ui_url_ok(const char *url);
+/* widgets/confirm.c */
+void ui_confirm_frame(ui *u);                /* the library's own dialog, after the app's calls */
+void ui_confirm_free(ui *u);
+/* ui_dialog.c */
+typedef struct ui_ask ui_ask;
+bool ui_to_clipboard(ui *u, const WCHAR *s, size_t n);
+WCHAR *ui_from_clipboard(ui *u);            /* its text, or NULL. Caller frees */
+void ui_ask_run(ui *u);                      /* opens the dialog the frame asked for, and waits for it */
+void ui_ask_free(ui *u);
+int ui_kinds(WCHAR *s, WCHAR **out, int max); /* "Pictures|*.png|All|*.*" cut apart where it is: out gets name, spec, name, spec. How many pairs */
+void ui_picked(ui *u, const char *id, const char *path); /* the user chose this */
 /* im.c */
 ui *im_ready(const char *title, float w, float h, void (*frame)(ui *u, void *app), void *app); /* im_run up to the window */
 bool ui_shortcut(ui *u, int vk, int mods);   /* offers a key to the app's im_key calls. True: taken */
@@ -315,6 +388,10 @@ void ui_jobs_end(ui *u);                     /* stops and waits for every job */
 void ui_jobs_free(ui *u);
 void ui_frame_now(ui *u);                    /* runs the app's frame function, if it has one */
 void ui_event(ui *u, int kind, const void *what); /* the user changed this widget or picked this menu item */
+void ui_keys_event(ui_w *w, int vk, int mods, const char *text); /* for a canvas that takes the keyboard */
+void ui_tell(ui *u, const char *what, const char *text); /* a frame in which ui_told(u, what) is true once. text: NULL or what came with it */
+bool ui_told(ui *u, const char *what, const char **text);
+static inline bool ui_types(const ui_w *w) { return w && (w->kind->types || w->editing); }
 /* ui.c */
 double ui_next_tick(const ui *u);            /* seconds until ui_tick has something to do, below 0 when it has not */
 bool ui_list_moving(const ui *u);
@@ -333,6 +410,11 @@ ui_menu *ui_menu_add(ui *u, const char *title);
 ui_menu *ui_menu_popup(ui *u);               /* not in the menu bar */
 ui_rect ui_panel_rect(const ui_panel *p);
 ui_rect ui_w_rect(const ui_w *w);
+ui_rect ui_field(const ui_w *w);             /* the part of it that text is typed into, or a list drops down from */
+ui_rect ui_panel_body(const ui_panel *p);    /* without its title */
+ui_rect ui_panel_thumb(const ui_panel *p);   /* of its scroll bar; no height when everything fits */
+void ui_panel_scroll_to(ui_panel *p, float y);
+void ui_reveal(const ui_w *w);               /* scrolls its panel until it is in view */
 bool ui_in(ui_rect r, float x, float y);
 float ui_bar_h(const ui *u);
 float ui_frame_w(const ui *u);
@@ -355,7 +437,7 @@ const char *ui_theme_path(const ui *u, const char *name, char *buf, size_t cap);
 char *ui_read_file(const char *path, size_t *len);
 /* widgets/textbox.c */
 void ui_set_text(ui_w *w, const char *text);
-float ui_caret_x(ui *u, ui_w *w, int pos); /* logical px from the text start, including IME text */
+ui_rect ui_caret_rect(ui *u, ui_w *w);     /* where its caret is in the window, IME text included */
 /* widgets/list.c, for trees too */
 extern const ui_kind ui_kind_list;
 void ui_set_value(ui_w *w, double v);        /* selects this row and shows it */

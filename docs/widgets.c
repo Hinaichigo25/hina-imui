@@ -20,6 +20,13 @@ typedef struct app {
     ui_picture *photo;
     float pan_x, pan_y, zoom;
     double left;
+    /* the larger pieces */
+    char notes[256], path[260];
+    int year, month, day, hour, minute, ncosts;
+    struct { char what[32]; double amount; bool paid; } costs[8];
+    bool tracks[8];
+    float split;
+    im_term *term;
 } app;
 
 static void play(app *a) { a->plays++; }
@@ -29,6 +36,10 @@ static void count_selected(app *a) {
     for (int i = 0; i < 5; i++) a->count += a->selected[i];
 }
 static void open_file(app *a, const char *path) { snprintf(a->search, sizeof a->search, "%s", path); }
+static void add_tab(app *a) { a->tab = 0; }
+static void close_tab(app *a, int tab) { a->tab = tab ? tab - 1 : 0; }
+static void typed(app *a, const char *text) { snprintf(a->search, sizeof a->search, "%s", text); }
+static void pressed(app *a, int key, int mods) { a->row = key + mods; }
 
 /* ---- buttons and choices ---- */
 static void icon_button(ui *u, app *a) {
@@ -110,10 +121,11 @@ static void textbox(ui *u, app *a) {
     im_textbox(u, IM_BELOW, IM_FILL, a->search, sizeof a->search, "Search sounds");
 }
 static const char *const all_icons[] = {"open", "save", "search", "play", "pause", "stop", "record", "loop", "volume", "mute", "speed",
-                                        "pitch", "clock", "heart", "broken", "brush", "line", "fill", "palette", "undo", "trash", "dice"};
+                                        "pitch", "clock", "heart", "broken", "brush", "line", "fill", "palette", "undo", "trash", "dice", "add",
+                                        "ok", "cancel", "date"};
 static void icon_names(ui *u, app *a) {
     (void)a;
-    for (int i = 0; i < 22; i++) {
+    for (int i = 0; i < 26; i++) {
         float x = 12 + 78 * (float)(i % 3), y = 12 + 28 * (float)(i / 3);
         im_icon(u, im_at(x, y), 18, all_icons[i]);
         im_label(u, im_at(x + 22, y - 1), 54, UI_text, "%s", all_icons[i]);
@@ -330,6 +342,148 @@ static void files(ui *u, app *a) {
     for (const char *path; (path = im_dropped(u));) open_file(a, path);
 }
 
+static void choose_file(ui *u, app *a) {
+    if (im_icon_button(u, IM_BELOW, "open", "Open")) im_pick_file(u, "open", "Open a picture", NULL, "Pictures|*.png;*.jpg|All files|*.*");
+    im_label(u, IM_RIGHT, IM_FILL, UI_text_dim, a->search[0] ? a->search : "Nothing open");
+}
+static void chosen(ui *u, app *a) {
+    const char *path = im_picked(u, "open");
+    if (path) open_file(a, path);
+}
+static void copy(ui *u, app *a) {
+    if (im_key(u, 'C', UI_CTRL)) im_copy_text(u, a->name);
+}
+
+/* ---- the larger pieces ---- */
+static void tab_buttons(ui *u, app *a) {
+    static const char *const names[] = {"Notes", "Chat"};
+    static const bool news[] = {false, true};
+    im_tabs(u, IM_BELOW, IM_FILL, NULL, names, 2, &a->tab);
+    int hit = im_tab_buttons(u, IM_TAB_CLOSE | IM_TAB_ADD, news);
+    if (hit == 2) add_tab(a);
+    else if (hit >= 0) close_tab(a, hit);
+}
+static void editor(ui *u, app *a) {
+    im_editor(u, IM_BELOW, IM_FILL, 84, a->notes, sizeof a->notes, "Notes");
+}
+static void search(ui *u, app *a) {
+    static const char *const fruit[] = {"Apple", "Apricot", "Banana", "Grape", "Pineapple"};
+    int picked;
+    if (im_search(u, IM_BELOW, IM_FILL, a->search, sizeof a->search, "Fruit", fruit, 5, &picked)) a->row = picked;
+}
+static void date(ui *u, app *a) {
+    im_date(u, IM_BELOW, 130, &a->year, &a->month, &a->day);
+    im_time(u, IM_RIGHT, &a->hour, &a->minute);
+}
+static void markdown(ui *u, app *a) {
+    (void)a;
+    static const char *const text = "# Today\n\nMix the **rain** takes, then *listen* once more.\n\n- [x] Record\n- [ ] Cut\n\nSee [the notes](https://example.com).";
+    if (im_markdown(u, IM_BELOW, IM_FILL, 196, text)) ui_open_url(im_link(u));
+}
+static void row_buttons(ui *u, app *a) {
+    static const ui_column columns[] = {{"Sound", 0, false}};
+    static const char *const icons[] = {"play", "trash"}, *const tips[] = {"Play", "Delete"};
+    int row;
+    im_list(u, IM_BELOW, IM_FILL, 104, columns, 1, 5, sound_cell, a, &a->row);
+    int hit = im_row_buttons(u, icons, tips, 2, &row);
+    if (hit == 0) play(a);
+    if (hit == 1) a->selected[row] = false;
+}
+static void cost_cells(int row, int col, im_cell *c, void *data) {
+    const app *a = data;
+    if (col == 0) snprintf(c->text, sizeof c->text, "%s", a->costs[row].what);
+    else if (col == 1) c->number = a->costs[row].amount;
+    else c->number = a->costs[row].paid;
+}
+static void table(ui *u, app *a) {
+    static const im_col columns[] = {{.title = "What", .type = IM_COL_TEXT},
+                                     {.title = "Cost", .width = 84, .type = IM_COL_MONEY, .total = true, .unit = "$"},
+                                     {.title = "Paid", .width = 44, .type = IM_COL_CHECK}};
+    im_edit e;
+    if (im_table(u, IM_BELOW, IM_FILL, 130, columns, 3, a->ncosts, cost_cells, a, IM_TABLE_ADD, &a->row, &e)) {
+        if (e.added) a->ncosts++; /* a new row of yours, empty: e.row is its number */
+        if (e.col == 0) snprintf(a->costs[e.row].what, sizeof a->costs[e.row].what, "%s", e.cell.text);
+        else if (e.col == 1) a->costs[e.row].amount = e.cell.number;
+        else a->costs[e.row].paid = e.cell.number != 0;
+    }
+}
+static void line_chart(ui *u, app *a) {
+    (void)a;
+    static const float worked[] = {120, 132, 128, 150, 161, 158, 170, 149, 166, 172, 180, 151};
+    static const float planned[] = {140, 140, 140, 150, 150, 150, 160, 160, 160, 160, 160, 160};
+    static const char *const months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    const im_series series[] = {{"Worked", worked, 12, 0}, {"Planned", planned, 12, 0}};
+    im_line_chart(u, IM_BELOW, IM_FILL, 130, series, 2, months);
+}
+static void bar_chart(ui *u, app *a) {
+    static const float hours[] = {6, 8, 7.5f, 4, 9};
+    static const char *const days[] = {"Mon", "Tue", "Wed", "Thu", "Fri"};
+    int day = im_bar_chart(u, IM_BELOW, IM_FILL, 120, hours, days, 5, 7.5f);
+    if (day >= 0) a->row = day;
+}
+static void confirm(ui *u, app *a) {
+    (void)a;
+    if (im_icon_button(u, IM_BELOW, "trash", "Delete")) im_confirm(u, "delete", "Delete Rain.wav? It cannot be brought back.", "trash", "Delete");
+}
+static void confirmed(ui *u, app *a) {
+    if (im_confirmed(u, "delete")) a->plays = 0;
+}
+static void scrolling(ui *u, app *a) {
+    static const char *const names[] = {"Bass", "Drums", "Guitar", "Keys", "Strings", "Voice", "Choir", "Rain"};
+    if (im_area(u, "tracks", ui_body(u))) {
+        im_scroll(u);
+        for (int i = 0; i < 8; i++) im_checkbox(u, IM_BELOW, IM_FIT, names[i], &a->tracks[i]);
+    }
+}
+static void splitter(ui *u, app *a) {
+    ui_rect left, right;
+    im_splitter(u, "split", ui_body(u), false, &a->split, &left, &right);
+
+    if (im_area(u, "files", left)) im_label(u, IM_BELOW, IM_FILL, UI_text, "Files");
+    if (im_area(u, "preview", right)) im_label(u, IM_BELOW, IM_FILL, UI_text, "Preview");
+}
+/* These are only compiled: their pictures would need a program to run, a file, or the desktop. */
+static void draw_screen(ui *u, ui_rect r, void *data) { (void)data, ui_fill(u, r, 0x101018); }
+static void canvas_keys(ui *u, app *a) {
+    im_mouse m;
+    im_keys k;
+    im_canvas(u, IM_BELOW, IM_FILL, 120, draw_screen, a, &m);
+    if (im_canvas_keys(u, &k)) {
+        if (k.text) typed(a, k.text);
+        else pressed(a, k.key, k.mods);
+    }
+}
+static void picture_file(ui *u, app *a) {
+    im_picture(u, IM_BELOW, IM_FILL, 120, a->path);
+}
+static void terminal(ui *u, app *a) {
+    if (im_icon_button(u, IM_BELOW, "play", "Start") && !a->term) a->term = im_term_start(u, NULL, NULL);
+    if (a->term) im_terminal(u, IM_BELOW, IM_FILL, 300, a->term);
+    if (a->term && !im_term_running(a->term, NULL)) im_term_stop(a->term), a->term = NULL;
+}
+static void tray(ui *u, app *a) {
+    (void)a;
+    im_tray(u, "My app");
+    if (im_item(u, "Open", NULL) || im_tray_clicked(u)) im_window_show(u, true);
+    if (im_tick(u, "Start with Windows", ui_autostarts("My app"))) ui_autostart("My app", "--hidden", !ui_autostarts("My app"));
+    im_menu_line(u);
+    if (im_item(u, "Quit", NULL)) ui_quit(u);
+    if (im_closing(u)) im_window_show(u, false);
+}
+static void notify(ui *u, app *a) {
+    if (im_icon_button(u, IM_BELOW, "save", "Export")) im_notify(u, "Export finished", a->name);
+    if (im_notify_clicked(u)) im_window_show(u, true);
+}
+static int one_copy(int argc, char **argv) {
+    if (!ui_only_copy("My app", argc > 1 ? argv[1] : NULL)) return 0;
+    return 1;
+}
+static void second_start(ui *u, app *a) {
+    const char *handed;
+    if (im_second_start(u, &handed) && handed[0]) open_file(a, handed);
+}
+static void (*const only_compiled[])(ui *, app *) = {canvas_keys, picture_file, terminal, tray, notify, second_start};
+
 /* ---- the pictures ---- */
 static uint8_t sunset[120 * 68 * 4];
 static void paint_sunset(void) {
@@ -348,6 +502,13 @@ static float mid_y(const ui_w *w) { return ui_where(w).y + ui_where(w).h / 2; }
 static void point(ui *u, ui_w *w) { ui_mouse_move(u, mid_x(w), mid_y(w)), ui_tick(u, 0.5); }
 static void press(ui *u, ui_w *w) { ui_mouse_down(u, mid_x(w), mid_y(w), 1, 0), ui_mouse_up(u, mid_x(w), mid_y(w)); }
 static void right_press(ui *u, ui_w *w) { ui_mouse_move(u, mid_x(w) - 60, mid_y(w) - 20), ui_mouse_right(u, mid_x(w) - 60, mid_y(w) - 20); }
+static void type_ap(ui *u, ui_w *w) { press(u, w), ui_type(u, L"ap"); }
+static void press_left(ui *u, ui_w *w) { /* the widget before this one in its row */
+    float x = ui_where(w).x - 60;
+    ui_mouse_down(u, x, mid_y(w), 1, 0), ui_mouse_up(u, x, mid_y(w));
+}
+static void point_row(ui *u, ui_w *w) { ui_mouse_move(u, mid_x(w), ui_where(w).y + 50), ui_tick(u, 0.1); }
+static void scroll_some(ui *u, ui_w *w) { (void)w, ui_mouse_move(u, 100, 80), ui_wheel(u, -1); }
 static void open_menu(ui *u, ui_w *w) {
     (void)w;
     ui_rect r = u->menus[0]->bar;
@@ -398,21 +559,35 @@ static const struct example {
     {"button_text", "Text in a button", button_text, 0x4c83ff, NULL, 0},
     {"tip", "Hover text", tip, 0x4c83ff, point, 64},
     {"custom", "Custom", custom, 0xff1493, NULL, 0},
+    {"choose_file", "Choosing a file", choose_file, 0x4c83ff, NULL, 0},
     {"dialog", "Dialog", dialog, 0x4c83ff, NULL, 100},
     {"closing", "Closing", closing, 0x4c83ff, NULL, 110},
     {"placed", "Placed", placed, 0x4c83ff, NULL, 0},
     {"photo", "Picture", photo, 0xff1493, NULL, 0},
     {"canvas", "Canvas", canvas, 0xff1493, NULL, 0},
+    {"tab_buttons", "Tabs with buttons", tab_buttons, 0x61ce3c, NULL, 0},
+    {"editor", "Editor", editor, 0x96cbfe, press, 0},
+    {"search", "Search box", search, 0x96cbfe, type_ap, 76},
+    {"date", "Date and time", date, 0x96cbfe, press_left, 176},
+    {"markdown", "Markdown", markdown, 0x96cbfe, NULL, 0},
+    {"row_buttons", "Buttons in rows", row_buttons, 0xff5a5a, point_row, 0},
+    {"table", "Table", table, 0xff5a5a, NULL, 0},
+    {"line_chart", "Line chart", line_chart, 0xfbde2d, NULL, 0},
+    {"bar_chart", "Bar chart", bar_chart, 0xfbde2d, point, 0},
+    {"confirm", "Asking first", confirm, 0x4c83ff, press, 110},
+    {"scrolling", "Scrolling", scrolling, 0x4c83ff, scroll_some, 0},
+    {"splitter", "Splitter", splitter, 0x4c83ff, NULL, 0},
 };
+extern int ui_week_start; /* 0: weeks start on Monday in the pictures, wherever they are drawn */
 typedef struct shot { const struct example *e; app a; ui_w *last; } shot;
 
 static void frame(ui *u, void *data) {
     shot *s = data;
     if (s->e->draw == menu || s->e->draw == submenu) { s->e->draw(u, &s->a); return; }
-    if (s->e->draw == placed) { placed(u, &s->a); return; }
+    if (s->e->draw == placed || s->e->draw == scrolling || s->e->draw == splitter) { s->e->draw(u, &s->a); return; }
     slideshow(u, &s->a);
     if (!im_panel(u, s->e->name, s->e->title, 252, 0, 0, s->e->accent)) return;
-    shortcuts(u, &s->a), files(u, &s->a);
+    shortcuts(u, &s->a), files(u, &s->a), chosen(u, &s->a), copy(u, &s->a), confirmed(u, &s->a);
     s->e->draw(u, &s->a);
     s->last = im_last(u);
 }
@@ -421,6 +596,8 @@ int main(void) {
     const char *out = getenv("IMUI_DOCS_OUT");
     char file[1024];
     paint_sunset();
+    ui_week_start = 0;
+    (void)only_compiled, (void)one_copy;
     for (int i = 0; i < (int)(sizeof examples / sizeof *examples) * 2; i++) {
         shot s = {.e = &examples[i / 2], .a = {.loop = true, .autosave = true, .model = 1, .stars = 2, .tag = 2, .column = 1, .descending = true, .folder = 1,
                   .volume = 70, .shortest = 30, .longest = 180, .bass = 4, .results = 50, .hue = 200, .done = 0.6, .level = 0.7, .position = 0.4, .zoom = 4, .pan_x = 30}};
@@ -428,6 +605,13 @@ int main(void) {
         s.a.asking = s.e->draw == closing, s.a.selected[0] = s.a.selected[2] = s.a.selected[3] = s.a.loved[1] = true, count_selected(&s.a);
         strcpy(s.a.name, "Rain.wav");
         strcpy(s.a.new_name, s.a.name);
+        strcpy(s.a.notes, "Rain on the roof, take 3.\nToo much wind in the first half.\nKeep the end.");
+        s.a.year = 2026, s.a.month = 12, s.a.day = 22, s.a.hour = 9, s.a.minute = 30, s.a.split = 110, s.a.ncosts = 3;
+        strcpy(s.a.costs[0].what, "Microphone"), s.a.costs[0].amount = 129, s.a.costs[0].paid = true;
+        strcpy(s.a.costs[1].what, "Cable"), s.a.costs[1].amount = 12.5;
+        strcpy(s.a.costs[2].what, "Stand"), s.a.costs[2].amount = 34, s.a.costs[2].paid = true;
+        s.a.tracks[1] = s.a.tracks[4] = true;
+        if (s.e->draw == search) s.a.search[0] = 0;
         if (s.e->draw != disabled) s.a.plays = 3;
         ui *u = ui_create(IMUI_FILES "/fonts", IMUI_FILES "/icons");
         if (!u) return fprintf(stderr, "Could not load the fonts\n"), 1;
@@ -436,7 +620,7 @@ int main(void) {
         ui_use_theme_file(u, file);
         ui_theme *t = ui_get_theme(u);
         t->gap = 12, t->background = UI_BG_PLAIN;
-        bool bare = s.e->draw == menu || s.e->draw == submenu || s.e->draw == placed;
+        bool bare = s.e->draw == menu || s.e->draw == submenu || s.e->draw == placed || s.e->draw == scrolling || s.e->draw == splitter;
         if (bare) ui_set_title(u, "My app"), t->background = UI_BG_STARS;
         u->base_w = 276, u->base_h = 400;
         ui_resize(u, 276, 400);

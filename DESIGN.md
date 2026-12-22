@@ -67,7 +67,10 @@ The rest:
 | `widgets/*.c` | One file for each kind of widget: its call, its look, its mouse and keyboard |
 | `ui.c` | Windows, menus, and which widget gets the keyboard and mouse. No OS window, so tests drive it directly |
 | `ui_draw.c` | Direct2D and DirectWrite drawing, SVG icons, backgrounds, menus |
-| `ui_pic.c` | Pictures from memory: uploading, very large ones in parts, drawing |
+| `ui_pic.c` | Pictures from memory and from files: uploading, very large ones in parts, drawing |
+| `ui_dialog.c` | Windows' own dialogs for files and folders, and the clipboard |
+| `ui_shell.c` | Outside the window: tray icon, notifications, one running copy, starting with Windows |
+| `ui_term.c` | A terminal's screen: what a program's output makes of rows and columns. `widgets/terminal.c` shows it |
 | `ui_theme.c` | Reading, saving and watching the `.ini` files |
 | `ui_win.c` | The Win32 window, display scaling, Japanese input, PNG shots |
 
@@ -138,6 +141,10 @@ bin\imui_demo.exe --bench
 
 - One font size for a whole app, and only the two fonts that come with it.
 - No screen-reader support. It would have to be written (UI Automation).
-- Text boxes are one line. No column resizing, and panels do not scroll: a list that draws its own cells often does instead.
+- No column resizing in lists and tables.
+- The Markdown viewer draws no tables and no pictures. The terminal does not report the mouse to programs, and lines do
+  not flow again when it changes width.
+- The tray icon, notifications and the terminal's program are tested through their inner parts; the icon beside the clock
+  itself still needs a look by hand.
 - Windows only.
 - Mixed-scale monitors and typing with a real Japanese IME still need a check by hand.

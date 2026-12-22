@@ -1044,6 +1044,54 @@ static ui *input(bool shortcuts) {
     K.shortcuts = shortcuts;
     return start(f_input, STATE(0));
 }
+static struct { char got[200]; int n, other; bool ask; } PK;
+FRAME(f_pick) {
+    UNUSED;
+    if (PK.ask) im_pick_file(u, "open", "Title", "x/y", "A|*.a|B|*.b"), im_pick_folder(u, "dir", NULL, NULL);
+    const char *p = im_picked(u, "open");
+    if (p) PK.n++, snprintf(PK.got, sizeof PK.got, "%s", p);
+    PK.other += im_picked(u, "dir") != NULL;
+    if (im_picked(u, "open")) PK.n += 100; /* only once */
+}
+CTEST_SUITE("choosing files") {
+    CTEST("the path arrives once, and only for the id that asked") {
+        memset(&PK, 0, sizeof PK);
+        ui *u = start(f_pick, STATE(0));
+        ui_picked(u, "open", "C:\\a \xe9\x9f\xb3.png");
+        CHECK(PK.n == 1 && !PK.other && !strcmp(PK.got, "C:\\a \xe9\x9f\xb3.png"));
+        ui_frame_now(u);
+        CHECK_EQ_INT(PK.n, 1);
+        ui_picked(u, "dir", "D:\\"), ui_picked(u, "nobody", "x");
+        CHECK(PK.n == 1 && PK.other == 1);
+        ui_destroy(u);
+    }
+    CTEST("one dialog at a time, and one that never opened is cleaned up") {
+        memset(&PK, 0, sizeof PK);
+        ui *u = start(f_pick, STATE(0));
+        CHECK(!u->im.ask);
+        PK.ask = true;
+        ui_frame_now(u);
+        const void *first = u->im.ask;
+        CHECK(first != NULL);
+        ui_frame_now(u);
+        CHECK(u->im.ask == first);
+        u->im.busy = true, ui_ask_run(u), u->im.busy = false; /* never inside a frame */
+        CHECK(u->im.ask == first);
+        ui_destroy(u);
+        PK.ask = false;
+        u = start(f_pick, STATE(0));
+        u->im.asking = true, PK.ask = true; /* frames that run behind the open dialog */
+        ui_frame_now(u);
+        CHECK(!u->im.ask);
+        ui_destroy(u);
+    }
+    CTEST("the kinds of files") {
+        WCHAR *k[4], a[] = L"Pictures|*.png;*.jpg|All files|*.*|More|*.c", b[] = L"no bar", c[] = L"A|", d[] = L"";
+        CHECK_EQ_INT(ui_kinds(a, k, 2), 2);
+        CHECK(!wcscmp(k[0], L"Pictures") && !wcscmp(k[1], L"*.png;*.jpg") && !wcscmp(k[2], L"All files") && !wcscmp(k[3], L"*.*"));
+        CHECK(!ui_kinds(b, k, 2) && ui_kinds(c, k, 2) == 1 && !ui_kinds(d, k, 2) && !ui_kinds(NULL, k, 2));
+    }
+}
 CTEST_SUITE("input for apps") {
     CTEST("a canvas gets presses, drags, the wheel and every button, with places from its corner") {
         ui *u = input(false);
