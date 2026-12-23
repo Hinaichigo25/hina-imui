@@ -139,8 +139,9 @@ bool im_editor(ui *u, im_pos pos, float w, float h, char *buf, size_t cap, const
  * *picked is -1 and buf is what was typed. items: kept. Any number of them; up to 200 are listed at a time. */
 bool im_search(ui *u, im_pos pos, float w, char *buf, size_t cap, const char *hint, const char *const *items, int n, int *picked);
 void im_picture(ui *u, im_pos pos, float w, float h, const char *path); /* a picture file, as large as fits. See ui_draw_picture_file */
-/* A date, with a small month to pick it from: a click or Enter opens it. The arrows move by a day or a week, Page Up and
- * Page Down by a month. A date that does not exist (February 31) becomes the nearest one that does. */
+/* A date, with a small month to pick it from: a click or Enter opens it, and its Today button picks today. The arrows
+ * move by a day or a week, Page Up and Page Down by a month. A date that does not exist (February 31) becomes the
+ * nearest one that does. */
 bool im_date(ui *u, im_pos pos, float w, int *year, int *month, int *day);
 bool im_time(ui *u, im_pos pos, int *hour, int *minute); /* 24 hours: type the digits, or the arrows and the wheel */
 

@@ -286,7 +286,7 @@ im_date(u, IM_BELOW, 130, &a->year, &a->month, &a->day);
 im_time(u, IM_RIGHT, &a->hour, &a->minute);
 ```
 
-Three `int`s for a date, two for a time in 24 hours. A click or Enter opens the month. The arrow keys change the date by a day or a week, Page Up and Page Down by a month. A time is typed as digits, or changed with the arrows and the wheel. Both are true when the user changed them. Weeks start on the day Windows is set to.
+Three `int`s for a date, two for a time in 24 hours. A click or Enter opens the month; the Today button at its bottom picks today's date. The arrow keys change the date by a day or a week, Page Up and Page Down by a month. A time is typed as digits, or changed with the arrows and the wheel. Both are true when the user changed them. Weeks start on the day Windows is set to.
 
 ### Markdown
 

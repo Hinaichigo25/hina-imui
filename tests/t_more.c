@@ -693,6 +693,25 @@ CTEST_SUITE("dates and times") {
         CHECK(D.y == 2026 && D.m == 10 && D.d == 1);
         ui_destroy(u);
     }
+    CTEST("the Today button picks today from any month") {
+        ui *u = dated(2019, 3, 4);
+        ui_today_is = 20261223;
+        click_on(u, D.date);
+        ui_rect r = ui_month_rect(u, ui_where(D.date));
+        click(u, r.x + 12, r.y + 12); /* another month shown: it makes no difference */
+        click(u, r.x + r.w / 2, r.y + r.h - 12);
+        CHECK(!u->over && D.dates == 1 && D.y == 2026 && D.m == 12 && D.d == 23);
+        click_on(u, D.date), click(u, r.x + r.w / 2, r.y + r.h - 12); /* already today: closes, and nothing changed */
+        CHECK(!u->over && D.dates == 1);
+        ui_today_is = 0; /* and with the PC's own clock */
+        SYSTEMTIME before, after;
+        GetLocalTime(&before);
+        D.y = 2019, ui_frame_now(u);
+        click_on(u, D.date), click(u, r.x + r.w / 2, r.y + r.h - 12);
+        GetLocalTime(&after);
+        CHECK((D.y == before.wYear && D.m == before.wMonth && D.d == before.wDay) || (D.y == after.wYear && D.m == after.wMonth && D.d == after.wDay));
+        ui_destroy(u);
+    }
     CTEST("the keys move it by days, weeks and months") {
         ui *u = dated(2024, 1, 31);
         im_focus_none(u), ui_key(u, VK_TAB, 0);

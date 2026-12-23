@@ -32,8 +32,10 @@ int ui_date_valid(int date) { /* the nearest real day: February 31 becomes its l
     int next = m == 12 ? (y + 1) * 10000 + 101 : y * 10000 + (m + 1) * 100 + 1, last = date_of(day_number(next) - 1) % 100;
     return y * 10000 + m * 100 + (d > last ? last : d);
 }
+int ui_today_is = 0; /* for tests: the date that counts as today; 0 asks Windows */
 static int today(void) {
     SYSTEMTIME t;
+    if (ui_today_is) return ui_today_is;
     GetLocalTime(&t);
     return t.wYear * 10000 + t.wMonth * 100 + t.wDay;
 }
@@ -42,8 +44,9 @@ static int today(void) {
 #define CELL_W 26.0f
 #define CELL_H 20.0f
 #define HEAD 24.0f
+#define FOOT 24.0f /* the Today button */
 ui_rect ui_month_rect(const ui *u, ui_rect field) {
-    float w = 7 * CELL_W + 12, h = HEAD + CELL_H * 7 + 8, y = field.y + field.h - 1;
+    float w = 7 * CELL_W + 12, h = HEAD + CELL_H * 7 + 6 + FOOT, y = field.y + field.h - 1;
     if (y + h > u->h) y = fmaxf(0, field.y - h + 1);
     return (ui_rect){fmaxf(0, fminf(field.x, u->w - w)), y, w, h};
 }
@@ -51,6 +54,7 @@ static int first_shown(int month) { /* the day in the top left corner */
     int first = day_number(month / 12 * 10000 + (month % 12 + 1) * 100 + 1), weekday = ((first + 3) % 7 + 7) % 7; /* 1970-01-01 was a Thursday; 0 is Monday */
     return first - ((weekday - week_start()) % 7 + 7) % 7;
 }
+static ui_rect today_button(ui_rect r) { return (ui_rect){r.x + 1, r.y + r.h - FOOT, r.w - 2, FOOT - 1}; }
 static ui_rect month_arrow(ui_rect r, int i) { return (ui_rect){i ? r.x + r.w - HEAD - 2 : r.x + 2, r.y + 2, HEAD, HEAD - 2}; }
 static int day_at(const ui *u, ui_rect field, int month, float x, float y) { /* the date there, or 0 */
     ui_rect r = ui_month_rect(u, field);
@@ -84,6 +88,10 @@ void ui_month_draw(ui *u, ui_rect field, int month, int date) {
         snprintf(t, sizeof t, "%d", d % 100);
         ui_text(u, q, t, C(u, on ? UI_select_text : in ? UI_text : UI_text_dim), UI_CENTER);
     }
+    ui_rect b = today_button(r); /* picks today, whatever month is shown */
+    ui_fill(u, (ui_rect){r.x + 6, b.y - 1, 7 * CELL_W, 1}, C(u, UI_outline));
+    if (ui_in(b, u->mx, u->my)) ui_fill(u, b, C(u, UI_hover));
+    ui_text(u, b, "Today", C(u, UI_text_key), UI_CENTER);
     ui_frame(u, r, C(u, UI_edge));
 }
 /* A click while it is open: the date picked, 0 for a click that picked none, -1 for one beside it. */
@@ -92,6 +100,7 @@ int ui_month_press(ui *u, ui_rect field, int *month, float x, float y) {
     if (!ui_in(r, x, y)) return -1;
     for (int i = 0; i < 2; i++)
         if (ui_in(month_arrow(r, i), x, y)) *month = (int)clampd(*month + (i ? 1 : -1), 12, 9999 * 12 + 11), u->dirty = true;
+    if (ui_in(today_button(r), x, y)) return today();
     return day_at(u, field, *month, x, y);
 }
 

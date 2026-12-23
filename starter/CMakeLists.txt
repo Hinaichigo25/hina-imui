@@ -6,7 +6,7 @@ project(myapp LANGUAGES C)
 include(FetchContent)
 FetchContent_Declare(hina_imui
     GIT_REPOSITORY https://github.com/Hinaichigo25/hina-imui.git
-    GIT_TAG v0.5.4) # the version this app uses: change it to update
+    GIT_TAG v0.5.5) # the version this app uses: change it to update
 FetchContent_MakeAvailable(hina_imui)
 
 add_executable(myapp WIN32 main.c)

@@ -2,6 +2,11 @@
 
 The middle number goes up when an app may have to change its code, the last one when it does not.
 
+## 0.5.5
+
+- The month of `im_date` and of a table's date column has a Today button at its bottom. It picks today's date by the PC's
+  clock, whatever month is shown.
+
 ## 0.5.4
 
 - `im_fit` copies a text into a smaller buffer of yours and cuts it between characters, as for a table cell's text.

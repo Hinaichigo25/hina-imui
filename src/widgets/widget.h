@@ -57,6 +57,7 @@ int ui_date_add(int date, int days);
 ui_rect ui_month_rect(const ui *u, ui_rect field);
 void ui_month_draw(ui *u, ui_rect field, int month, int date);
 int ui_month_press(ui *u, ui_rect field, int *month, float x, float y);
+extern int ui_today_is;
 #define UI_BAR 99
 double ui_bar_max(double all, double view);
 void ui_bar_draw(ui *u, const ui_w *w, ui_rect r, double all, double view);
