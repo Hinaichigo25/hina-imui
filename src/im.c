@@ -443,6 +443,7 @@ void im_gap(ui *u, float extra) { u->im.gap = extra; }
 void im_button_text(ui *u, const char *text) { u->im.words = text; }
 ui_w *im_last(ui *u) { return u->im.last; }
 
+bool im_fit(char *to, size_t cap, const char *text) { return cap && ui_copy(to, cap, text ? text : ""); }
 void ui_set_str(ui *u, char *to, size_t cap, const char *s) {
     if (ui_copy(to, cap, s ? s : "")) u->dirty = true;
 }

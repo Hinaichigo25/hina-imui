@@ -442,11 +442,30 @@ void ui_text_end(ui_w *w) {
     w->p->u->dirty = true;
 }
 static bool typed_into(const ui_w *w) { return w->kind->typed == ui_text_typed || w->editing; }
-size_t ui_get_text(const ui_w *w, char *buf, size_t cap) { /* any widget's; what the user typed if it is a text box */
-    if (!typed_into(w)) return (size_t)snprintf(buf, cap, "%s", w->para ? w->para : w->text);
-    int n = w->len ? WideCharToMultiByte(CP_UTF8, 0, w->buf, w->len, buf, (int)cap - 1, NULL, NULL) : 0;
+/* How much of the len bytes of s goes in a buffer of cap bytes: room for the end mark, and no character cut in half. */
+static size_t fits(const char *s, size_t len, size_t cap) {
+    if (len < cap) return len;
+    for (len = cap ? cap - 1 : 0; len && ((unsigned char)s[len] & 0xc0) == 0x80;) len--;
+    return len;
+}
+/* Any widget's text; what the user typed if it is a text box. A text too long for buf is cut between characters. */
+size_t ui_get_text(const ui_w *w, char *buf, size_t cap) {
+    if (!cap) return 0;
+    const char *s = w->para ? w->para : w->text;
+    char *typed = NULL;
+    size_t n = 0;
+    if (!typed_into(w)) n = strlen(s);
+    else if (w->len) {
+        n = (size_t)WideCharToMultiByte(CP_UTF8, 0, w->buf, w->len, NULL, 0, NULL, NULL);
+        s = typed = n < cap ? buf : malloc(n);
+        if (!typed) n = 0;
+        else WideCharToMultiByte(CP_UTF8, 0, w->buf, w->len, typed, (int)n, NULL, NULL);
+    }
+    n = fits(s, n, cap);
+    if (s != buf) memcpy(buf, s, n);
     buf[n] = 0;
-    return (size_t)n;
+    if (typed != buf) free(typed);
+    return n;
 }
 /* Both directions, as ui_sync does for numbers. `now`: the user changed the text, so it goes to buf, cut to what fits there. */
 static void sync(ui *u, ui_w *n, char *buf, size_t cap, const char *hint, bool now) {
@@ -457,8 +476,7 @@ static void sync(ui *u, ui_w *n, char *buf, size_t cap, const char *hint, bool n
     if (!t) return;
     size_t len = ui_get_text(n, t, need);
     if (now) {
-        if (len >= cap) /* too long: cut between characters */
-            for (len = cap - 1; len && ((unsigned char)t[len] & 0xc0) == 0x80;) len--;
+        len = fits(t, len, cap);
         memcpy(buf, t, len);
         buf[len] = 0, t[len] = 0;
     }

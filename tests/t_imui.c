@@ -1393,6 +1393,35 @@ CTEST_SUITE("long text") {
             ui_destroy(u);
         }
     }
+    CTEST("a buffer that is too small gets whole characters, and the length that went in") {
+        char b[8], one[1] = {'?'};
+        ui *u = start(f_long, STATE(0)); /* a label */
+        memcpy(longer, "ab\xe5\xa3\xb0\xe5\xa3\xb0\xe5\xa3\xb0", 12);
+        ui_frame_now(u);
+        CHECK_EQ_INT((int)ui_get_text(T.w1, b, sizeof b), 5);
+        CHECK_EQ_STR(b, "ab\xe5\xa3\xb0");
+        CHECK_EQ_INT((int)ui_get_text(T.w1, b, 0), 0);
+        CHECK_EQ_INT((int)ui_get_text(T.w1, one, 1), 0);
+        CHECK_EQ_INT(one[0], 0);
+        ui_destroy(u);
+        u = start(f_text, STATE(0)); /* a text box */
+        ui_set_text(T.w1, "ab\xe5\xa3\xb0\xe5\xa3\xb0\xe5\xa3\xb0");
+        CHECK_EQ_INT((int)ui_get_text(T.w1, b, sizeof b), 5);
+        CHECK_EQ_STR(b, "ab\xe5\xa3\xb0");
+        CHECK_EQ_INT((int)ui_get_text(T.w1, b, 6), 5);
+        CHECK_EQ_INT((int)ui_get_text(T.w1, b, 3), 2);
+        CHECK_EQ_STR(b, "ab");
+        ui_set_text(T.w1, "abcdefg");
+        CHECK_EQ_INT((int)ui_get_text(T.w1, b, sizeof b), 7);
+        CHECK_EQ_STR(b, "abcdefg");
+        ui_destroy(u);
+        CHECK(im_fit(b, 6, "ab\xe5\xa3\xb0\xe5\xa3\xb0"));
+        CHECK_EQ_STR(b, "ab\xe5\xa3\xb0");
+        CHECK(!im_fit(b, 6, "ab\xe5\xa3\xb0\xe5\xa3\xb0")); /* the same again */
+        CHECK(!im_fit(b, 0, "x"));
+        CHECK(im_fit(b, sizeof b, NULL));
+        CHECK_EQ_STR(b, "");
+    }
 }
 
 /* ---- 0.5: the simpler calls, kept texts, and sleeping when there is nothing to do ---- */

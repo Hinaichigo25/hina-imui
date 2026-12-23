@@ -186,7 +186,7 @@ void ui_compose(ui *u, const wchar_t *s, int caret); /* unfinished IME text, "" 
 void ui_tick(ui *u, double seconds);                 /* caret, tooltips, scrolling, file watching */
 ui_rect ui_where(const ui_w *w);                     /* position inside the main window */
 double ui_value(const ui_w *w);                      /* what it shows: number, choice, row, 0 or 1 */
-size_t ui_get_text(const ui_w *w, char *buf, size_t cap);
+size_t ui_get_text(const ui_w *w, char *buf, size_t cap); /* returns the bytes put in buf: a long text is cut */
 bool ui_guide(const ui *u, int i, ui_rect *out);     /* the i-th alignment line on screen */
 
 /* ---- the app's own title bar and border, for the OS window ---- */

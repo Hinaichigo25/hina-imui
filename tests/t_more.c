@@ -750,7 +750,7 @@ static struct { expense rows[16]; int n, at, edits, flags, button, button_row; i
 static void expense_cells(int row, int col, im_cell *c, void *ud) {
     const expense *e = &X.rows[row];
     (void)ud;
-    if (col == 0) snprintf(c->text, sizeof c->text, "%s", e->what);
+    if (col == 0) im_fit(c->text, sizeof c->text, e->what);
     else if (col == 1) c->number = e->amount;
     else if (col == 2) c->year = e->y, c->month = e->m, c->day = e->d;
     else if (col == 3) c->number = e->kind;
@@ -765,7 +765,7 @@ FRAME(f_table) {
     if (im_table(u, IM_BELOW, IM_FILL, 200, table_cols, 6, X.n, expense_cells, NULL, X.flags, &X.at, &e)) {
         expense *x = &X.rows[e.row];
         if (e.added) memset(x, 0, sizeof *x), X.n++;
-        if (e.col == 0) snprintf(x->what, sizeof x->what, "%s", e.cell.text);
+        if (e.col == 0) im_fit(x->what, sizeof x->what, e.cell.text);
         else if (e.col == 1) x->amount = e.cell.number;
         else if (e.col == 2) x->y = e.cell.year, x->m = e.cell.month, x->d = e.cell.day;
         else if (e.col == 3) x->kind = (int)e.cell.number;

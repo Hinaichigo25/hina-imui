@@ -445,7 +445,7 @@ After a list, tree or table: up to 8 small icons at the right end of the row the
 ```c
 static void cost_cells(int row, int col, im_cell *c, void *data) {
     const app *a = data;
-    if (col == 0) snprintf(c->text, sizeof c->text, "%s", a->costs[row].what);
+    if (col == 0) im_fit(c->text, sizeof c->text, a->costs[row].what);
     else if (col == 1) c->number = a->costs[row].amount;
     else c->number = a->costs[row].paid;
 }
@@ -456,7 +456,7 @@ static const im_col columns[] = {{.title = "What", .type = IM_COL_TEXT},
 im_edit e;
 if (im_table(u, IM_BELOW, IM_FILL, 130, columns, 3, a->ncosts, cost_cells, a, IM_TABLE_ADD, &a->row, &e)) {
     if (e.added) a->ncosts++; /* a new row of yours, empty: e.row is its number */
-    if (e.col == 0) snprintf(a->costs[e.row].what, sizeof a->costs[e.row].what, "%s", e.cell.text);
+    if (e.col == 0) im_fit(a->costs[e.row].what, sizeof a->costs[e.row].what, e.cell.text);
     else if (e.col == 1) a->costs[e.row].amount = e.cell.number;
     else a->costs[e.row].paid = e.cell.number != 0;
 }

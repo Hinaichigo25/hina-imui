@@ -499,7 +499,7 @@ static void sketch(ui *u, demo *d) {
 static const char *const shops[] = {"Online", "Music shop", "Second hand"};
 static void buy_cells(int row, int col, im_cell *c, void *ud) {
     const struct buy *b = &((const demo *)ud)->buy[row];
-    if (col == 0) snprintf(c->text, sizeof c->text, "%s", b->what);
+    if (col == 0) im_fit(c->text, sizeof c->text, b->what);
     else if (col == 1) c->number = b->cost;
     else if (col == 2) c->year = b->year, c->month = b->month, c->day = b->day;
     else c->number = col == 3 ? b->shop : b->paid;
@@ -516,7 +516,7 @@ static void table(ui *u, demo *d) {
     if (im_table(u, im_at(8, 8), 452, 230, cols, COUNT(cols), d->nbuy, buy_cells, d, d->nbuy < COUNT(d->buy) ? IM_TABLE_ADD : 0, &d->buy_row, &e)) {
         struct buy *b = &d->buy[e.row];
         if (e.added) *b = (struct buy){0}, d->nbuy++;
-        if (e.col == 0) snprintf(b->what, sizeof b->what, "%s", e.cell.text);
+        if (e.col == 0) im_fit(b->what, sizeof b->what, e.cell.text);
         else if (e.col == 1) b->cost = e.cell.number;
         else if (e.col == 2) b->year = e.cell.year, b->month = e.cell.month, b->day = e.cell.day;
         else if (e.col == 3) b->shop = (int)e.cell.number;

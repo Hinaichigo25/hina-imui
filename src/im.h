@@ -174,14 +174,14 @@ void im_term_stop(im_term *t);                        /* ends the program if it 
  * `edit` says which and to what: put it into your rows.
  *     static void cells(int row, int col, im_cell *c, void *ud) {
  *         const expense *e = &((app *)ud)->expenses[row];
- *         if (col == 0) snprintf(c->text, sizeof c->text, "%s", e->what);
+ *         if (col == 0) im_fit(c->text, sizeof c->text, e->what);
  *         else c->number = e->amount;
  *     }
  *     static const im_col cols[] = {{.title = "What", .type = IM_COL_TEXT},
  *                                   {.title = "Amount", .width = 100, .type = IM_COL_MONEY, .total = true, .unit = "$"}};
  *     if (im_table(u, IM_BELOW, IM_FILL, 200, cols, 2, a->n, cells, a, IM_TABLE_ADD, &a->row, &e)) {
  *         if (e.added) a->n++;                          (a row of your own, empty)
- *         if (e.col == 0) snprintf(a->expenses[e.row].what, 64, "%s", e.cell.text);
+ *         if (e.col == 0) im_fit(a->expenses[e.row].what, 64, e.cell.text);
  *         else a->expenses[e.row].amount = e.cell.number;
  *     }
  * Keys: the arrows move from cell to cell; Enter, F2, a double click or just typing changes the cell; Enter again keeps
@@ -309,6 +309,9 @@ void im_pick_file(ui *u, const char *id, const char *title, const char *start, c
 void im_pick_folder(ui *u, const char *id, const char *title, const char *start);
 const char *im_picked(ui *u, const char *id); /* the full path, once, good until the frame ends. Call it in every frame, outside im_panel's if */
 bool im_copy_text(ui *u, const char *text);   /* to the clipboard. False: another program holds it */
+/* Copies text into your buffer of cap bytes. A text that is too long is cut between characters, where snprintf cuts one
+ * in half. True if that changed what was in `to`. */
+bool im_fit(char *to, size_t cap, const char *text);
 bool im_mouse_at(ui *u, float *x, float *y); /* in the window. False while it is outside */
 void im_follow_mouse(ui *u);               /* run the frame function whenever the mouse moves. Call it as long as you need that */
 /* True once, when the user wants to close the window. From the first call on it only closes when you call ui_quit, which

@@ -2,6 +2,14 @@
 
 The middle number goes up when an app may have to change its code, the last one when it does not.
 
+## 0.5.4
+
+- `im_fit` copies a text into a smaller buffer of yours and cuts it between characters, as for a table cell's text.
+  The examples use it: `snprintf` there cut a character in half, and gcc 16 warned about it.
+- `ui_get_text` with a buffer that is too small gave an empty text for a text box and a wrong length for the others.
+  It now gives the part that fits, cut between characters, and its length.
+- `build.bat` uses GCC 16.2 in `C:\mingw64-16.2` if it is there.
+
 ## 0.5.3
 
 - The demo has a second page with the widgets of 0.5.2: search box, date and time, table, charts, Markdown beside its
