@@ -78,6 +78,7 @@ void ui_frame_now(ui *u) {
     if (u->im.busy) return;
     atomic_store(&u->im.wake, false); /* first: what a thread wrote before waking us is seen below, later news wakes again */
     u->im.wake_t = 0;
+    ui_terms_read(u);
     if (!u->im.fn) return;
     if (u->im.time > 0) pass(u, passed(u));
     settle(u);
@@ -268,14 +269,25 @@ void im_job_report(im_job *j, double fraction) {
     atomic_store(&j->progress, fraction);
     atomic_store(&j->u->im.news, true); /* ui_tick looks for it, so a busy thread cannot flood the window */
 }
-void ui_jobs_end(ui *u) { /* the jobs themselves stay: the app still points to them */
+static bool jobs_left; /* not in the ui: im_run has none to ask when it returns */
+void im_jobs_wait(ui *u, double seconds) { u->im.job_limit = true, u->im.job_wait = seconds > 0 ? seconds : 0; }
+bool im_jobs_left(void) { return jobs_left; }
+bool ui_jobs_end(ui *u) { /* the jobs themselves stay: the app still points to them */
+    ULONGLONG since = GetTickCount64(), most = jobs_left ? 0 : (ULONGLONG)(fmin(u->im.job_wait, 1e6) * 1000);
+    bool all = true;
     for (im_job *j = u->im.jobs; j; j = j->next) im_job_stop(j); /* all first, so they wind down together */
-    for (im_job *j = u->im.jobs; j; j = j->next) WaitForSingleObject(j->thread, INFINITE);
+    for (im_job *j = u->im.jobs; j; j = j->next) {
+        ULONGLONG past = GetTickCount64() - since;
+        all &= WaitForSingleObject(j->thread, !u->im.job_limit ? INFINITE : past < most ? (DWORD)(most - past) : 0) == WAIT_OBJECT_0;
+    }
+    jobs_left = !all;
+    return all;
 }
-void ui_jobs_free(ui *u) {
-    ui_jobs_end(u);
+bool ui_jobs_free(ui *u) {
+    if (!ui_jobs_end(u)) return false;
     for (im_job *j = u->im.jobs, *n; j; j = n) n = j->next, job_free(j);
     u->im.jobs = NULL;
+    return true;
 }
 
 /* ---- panels ---- */

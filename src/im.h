@@ -161,7 +161,9 @@ const char *im_link(ui *u);
  * 5000 lines to scroll back through (the wheel, Shift+Page Up) are there. Dragging selects; Ctrl+C copies what is selected
  * (and is the program's Ctrl+C when nothing is), Ctrl+Shift+C always copies, Ctrl+V pastes, a right click does either.
  * im_term_start: NULL when it cannot be started (also on Windows before 10 version 1809). command: with its arguments,
- * as typed at a prompt, or NULL for the user's shell. folder: where it starts, or NULL for where the app is. The program runs on while its terminal is not shown; im_term_stop ends it. */
+ * as typed at a prompt, or NULL for the user's shell. folder: where it starts, or NULL for where the app is. The program runs on
+ * while its terminal is not shown, and what it writes is kept up with; im_term_stop ends it. Shift+Enter and Alt+Enter
+ * send Esc and Enter, which programs with a prompt of several lines take as a new line. */
 typedef struct im_term im_term;
 im_term *im_term_start(ui *u, const char *command, const char *folder);
 void im_terminal(ui *u, im_pos pos, float w, float h, im_term *t);
@@ -256,7 +258,8 @@ typedef struct im_keys {
 bool im_canvas_keys(ui *u, im_keys *keys);
 
 /* cell is asked only for rows in view. Change your rows after the calls for a list, not before them: there the row of a click
- * still counts in the rows the user saw. Set *row to IM_TOP after changing the contents: back to the top, first row selected. */
+ * still counts in the rows the user saw. Set *row to IM_TOP after changing the contents: back to the top, first row selected.
+ * row NULL: a list that only shows. No row is marked or can be selected, im_row stays 0, and the arrows scroll. */
 #define IM_TOP (-1)
 bool im_list(ui *u, im_pos pos, float w, float h, const ui_column *cols, int ncols, /* cols: kept */
              int rows, ui_cell_fn cell, void *ud, int *row);
@@ -334,7 +337,8 @@ void im_later(ui *u, void (*fn)(void *data), void *data);
  *
  * No locks needed as long as you keep one rule: between start and done, `data` belongs to the thread and the UI leaves it
  * alone. Call im_job_done outside im_panel's if, or a closed panel keeps the result waiting. Jobs still running when the
- * window closes are told to stop and waited for before ui_run returns, so check im_job_stopping often. */
+ * window closes are told to stop and waited for before ui_run returns, so check im_job_stopping often. For a job that
+ * can't, call im_jobs_wait. */
 typedef struct im_job im_job; /* keep a pointer, NULL at first: it is set while the job runs */
 typedef void (*im_job_fn)(im_job *job, void *data);
 bool im_job_start(ui *u, im_job **job, im_job_fn fn, void *data); /* false if it still runs or no thread could be made */
@@ -343,6 +347,14 @@ double im_job_progress(const im_job *job); /* as last reported; 0 for NULL */
 void im_job_stop(im_job *job);          /* asks; it still runs until im_job_done */
 bool im_job_stopping(const im_job *job);
 void im_job_report(im_job *job, double fraction); /* as often as you like: shown up to 20 times a second */
+/* How many seconds the closed window waits for its jobs, all of them together; without this call, as long as it takes. If
+ * one still runs after that, im_run or ui_run returns all the same and im_jobs_left is true. Then free nothing a job uses:
+ * save what you must and return from main, which ends the jobs wherever they are.
+ *     int result = im_run("My app", 800, 600, frame, &a);
+ *     if (im_jobs_left()) return result;
+ *     free_all(&a); */
+void im_jobs_wait(ui *u, double seconds);
+bool im_jobs_left(void);
 void im_wake(ui *u); /* from any thread, for your own threads: run a frame soon. Many calls make one frame */
 
 /* ---- for tests: the widget just called, and where a panel is ---- */
@@ -366,11 +378,15 @@ void im_notify(ui *u, const char *title, const char *text);
 bool im_notify_clicked(ui *u);               /* true once, when the user clicked the latest one */
 /* One running copy. Call it first in main, before ui_create. True: this is the only one, go on. False: another is
  * running; it got `hand_over` (a folder or file to open, or NULL), its window came to the front, and this one should
- * return from main. name: the program's own, the same in every copy.
+ * return from main. name: the program's own, the same in every copy. A copy that is just closing is waited for, up to 30
+ * seconds, and then this is the only one: true.
  *     if (!ui_only_copy("My app", argc > 1 ? argv[1] : NULL)) return 0;
  * In the copy that runs, im_second_start is true once for each such start, with what was handed over ("" for nothing),
  * good until the frame ends. Call it in every frame, outside im_panel's if. */
 bool ui_only_copy(const char *name, const char *hand_over);
+/* After a false: did the other copy take it? False when it hangs, or was still closing after 30 seconds. Then nobody has
+ * `hand_over` and the user sees nothing, so say something: "My app is still closing. Try again in a moment." */
+bool ui_only_copy_answered(void);
 bool im_second_start(ui *u, const char **handed);
 /* Starts this program when the user signs in to Windows, or stops doing so: a line in the user's own list, no
  * administrator needed. args: what to start it with, as "--hidden", or NULL. False: Windows refused. */

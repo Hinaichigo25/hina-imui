@@ -329,6 +329,8 @@ if (im_row(u) == UI_ROW_DOUBLE) play(a);
 
 The `int` is the selected row, counted from 0. Your function writes the text of one cell, and is only asked for rows in view, so a million rows are fine. A column with width 0 takes the room that is left, and `true` puts its text on the right. After changing the contents, set the row to `IM_TOP` to scroll back up and select the first one.
 
+With `NULL` for the row, the list only shows: no row is marked or can be selected, and the arrows scroll.
+
 `im_list` returns true when another row was selected. `im_row` tells what was done to a row, also to the one already selected: `UI_ROW_CLICK`, `UI_ROW_DOUBLE`, `UI_ROW_RIGHT`, `UI_ROW_KEY` for the arrows, `UI_ROW_ENTER`, or 0 for nothing.
 
 ### Sorting
@@ -891,9 +893,9 @@ if (a->term) im_terminal(u, IM_BELOW, IM_FILL, 300, a->term);
 if (a->term && !im_term_running(a->term, NULL)) im_term_stop(a->term), a->term = NULL;
 ```
 
-Runs a program and shows its screen, as a console window would. `im_term_start` takes the command with its arguments (`NULL` for the user's shell) and the folder to start in, and gives `NULL` when it cannot start. The program runs on while its terminal is not shown, so a tab can be hidden. `im_term_stop` ends it and frees it.
+Runs a program and shows its screen, as a console window would. `im_term_start` takes the command with its arguments (`NULL` for the user's shell) and the folder to start in, and gives `NULL` when it cannot start. The program runs on while its terminal is not shown, and its output is kept up with, so a tab can be hidden. `im_term_stop` ends it and frees it.
 
-A click gives it the keyboard, and then every key goes to the program. Colors, full-screen programs and Japanese work, and 5000 lines stay to scroll back through with the wheel or Shift+Page Up. Dragging selects. Ctrl+C copies what is selected, and is the program's own Ctrl+C when nothing is; Ctrl+Shift+C always copies; Ctrl+V pastes; a right click does either. `im_term_send` types text for you, and `im_term_title` is what the program calls its window. It needs Windows 10 from version 1809.
+A click gives it the keyboard, and then every key goes to the program. Colors, full-screen programs and Japanese work, and 5000 lines stay to scroll back through with the wheel or Shift+Page Up. Dragging selects. Ctrl+C copies what is selected, and is the program's own Ctrl+C when nothing is; Ctrl+Shift+C always copies; Ctrl+V pastes; a right click does either. Shift+Enter is a new line in programs whose prompt has several. `im_term_send` types text for you, and `im_term_title` is what the program calls its window. It needs Windows 10 from version 1809.
 
 ### Tray icon
 
@@ -927,6 +929,8 @@ if (!ui_only_copy("My app", argc > 1 ? argv[1] : NULL)) return 0;
 
 First in `main`, before anything else. It is true in the first copy. In a second one it is false: the first copy's window comes to the front and gets the text, here a file to open, and the second one leaves.
 
+If the first copy is just closing, the second waits until it is gone, up to 30 seconds, and then is the first. `ui_only_copy_answered` tells whether the other copy took the text: after a false from both, it hangs or takes too long to close, and a message box should say so.
+
 ```c
 const char *handed;
 if (im_second_start(u, &handed) && handed[0]) open_file(a, handed);
@@ -945,6 +949,7 @@ In the copy that runs, `im_second_start` is true once for each such start. Call 
 | `ui_use_theme` | Changes the theme: "dark", "tan" or the name of your own file in `ui/themes` |
 | `ui_used_theme` | The name of the theme in use: save it, and give it to `ui_use_theme` at the next start |
 | `im_again` | Something is moving: run another frame soon |
+| `im_jobs_wait`, `im_jobs_left` | How long the closed window waits for jobs that do not stop, and whether one was left running |
 | `im_job_start`, `im_job_done`, `im_job_progress`, `im_job_stop`, `im_job_stopping`, `im_job_report` | Slow work on another thread: [slow work](slow_work.md) |
 | `im_wake` | From a thread of your own: run a frame soon |
 | `im_mouse_at`, `im_follow_mouse` | Where the mouse is in the window; runs the frame function whenever it moves |

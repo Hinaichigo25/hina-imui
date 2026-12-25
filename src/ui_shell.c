@@ -136,6 +136,7 @@ bool ui_shell_proc(ui *u, HWND h, UINT m, WPARAM wp, LPARAM lp, LRESULT *out) {
         const COPYDATASTRUCT *c = (const COPYDATASTRUCT *)lp;
         char text[4096];
         if (!c || c->dwData != COPY_MAGIC) return false;
+        if (u->quit) return true; /* not taken: we are closing, and the other copy goes on when we are gone */
         size_t n = c->cbData < sizeof text ? c->cbData : sizeof text - 1;
         if (n) memcpy(text, c->lpData, n);
         text[n] = 0;
@@ -158,6 +159,7 @@ bool ui_shell_proc(ui *u, HWND h, UINT m, WPARAM wp, LPARAM lp, LRESULT *out) {
 /* ---- one running copy: the first holds a name, and says in shared memory which window is its own ---- */
 static HANDLE copy_mutex, copy_map;
 static UINT64 *copy_window;
+static bool copy_answered;
 static bool copy_names(const char *name, WCHAR *mutex, WCHAR *map, int cap) {
     WCHAR wide[128];
     if (!name || !ui_wide(name, wide, 128)) return false;
@@ -173,31 +175,37 @@ void ui_copy_window(HWND h) { /* ui_run says which window, and NULL when it is g
 bool ui_only_copy_wait(const char *name, const char *hand_over, int wait_ms) {
     WCHAR mutex[200], map[200];
     if (!copy_names(name, mutex, map, 200)) return true;
-    HANDLE held = CreateMutexW(NULL, FALSE, mutex);
-    bool first = held && GetLastError() != ERROR_ALREADY_EXISTS;
     HANDLE m = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(UINT64), map);
     UINT64 *w = m ? MapViewOfFile(m, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(UINT64)) : NULL;
-    if (first || !held) return copy_mutex = held, copy_map = m, copy_window = w, true; /* cannot tell: better two copies than none */
-    for (int waited = 0; w; waited += 50) { /* the first one may still be starting */
-        HWND to = (HWND)(UINT_PTR)*w;
+    ULONGLONG since = GetTickCount64();
+    copy_answered = false;
+    for (;;) { /* until the first one takes it, or is gone. Without a window it is still starting, or closing */
+        HANDLE held = CreateMutexW(NULL, FALSE, mutex);
+        if (!held || GetLastError() != ERROR_ALREADY_EXISTS) { /* cannot tell: better two copies than none */
+            if (w) *w = 0; /* one that crashed left its window there */
+            return copy_mutex = held, copy_map = m, copy_window = w, true;
+        }
+        CloseHandle(held); /* or the name would stay for as long as we wait for it to go */
+        HWND to = w ? (HWND)(UINT_PTR)*w : NULL;
         if (to && IsWindow(to)) {
             const char *text = hand_over ? hand_over : "";
             COPYDATASTRUCT c = {.dwData = COPY_MAGIC, .cbData = (DWORD)strlen(text) + 1, .lpData = (void *)(UINT_PTR)text};
             DWORD_PTR answer = 0, pid = 0;
             GetWindowThreadProcessId(to, (DWORD *)&pid);
             AllowSetForegroundWindow((DWORD)pid);
-            SendMessageTimeoutW(to, WM_COPYDATA, 0, (LPARAM)&c, SMTO_ABORTIFHUNG, 3000, &answer);
-            break;
+            bool heard = SendMessageTimeoutW(to, WM_COPYDATA, 0, (LPARAM)&c, SMTO_ABORTIFHUNG, 3000, &answer) != 0;
+            copy_answered = heard && answer;
+            if (copy_answered || (!heard && IsWindow(to))) break; /* it hangs. Not asked again: it may still get to the first message */
         }
-        if (waited >= wait_ms) break;
+        if (GetTickCount64() - since >= (ULONGLONG)wait_ms) break;
         Sleep(50);
     }
     if (w) UnmapViewOfFile(w);
     if (m) CloseHandle(m);
-    CloseHandle(held);
     return false;
 }
-bool ui_only_copy(const char *name, const char *hand_over) { return copy_mutex || ui_only_copy_wait(name, hand_over, 3000); } /* asked twice: it already holds the name */
+bool ui_only_copy(const char *name, const char *hand_over) { return copy_mutex || ui_only_copy_wait(name, hand_over, 30000); } /* asked twice: it already holds the name */
+bool ui_only_copy_answered(void) { return copy_answered; }
 void ui_only_copy_end(void) { /* for tests: lets go of the name */
     if (copy_window) UnmapViewOfFile(copy_window);
     if (copy_map) CloseHandle(copy_map);

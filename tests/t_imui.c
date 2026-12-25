@@ -1976,6 +1976,24 @@ CTEST_SUITE("other threads") {
         ui_destroy(u);
         CHECK(J.ended);
     }
+    CTEST("a job that does not stop in time is left behind, and what it uses stays") {
+        ui *u = jobs();
+        CHECK(!im_jobs_left());
+        J.from = 4;
+        CHECK(im_job_start(u, &J.job, job_twice, NULL)); /* waits for J.go, whatever it is told */
+        im_jobs_wait(u, 0.1);
+        ULONGLONG since = GetTickCount64();
+        CHECK(!ui_jobs_end(u)); /* as ui_run does */
+        ULONGLONG took = GetTickCount64() - since;
+        CHECK(took >= 90 && took < 3000);
+        CHECK(im_jobs_left());
+        ui_destroy(u); /* leaves u: the job still has it */
+        CHECK(im_jobs_left());
+        SetEvent(J.go);
+        for (int i = 0; i < 3000 && im_jobs_left(); i++) Sleep(1), ui_jobs_end(u);
+        CHECK(!im_jobs_left() && J.out == 8);
+        ui_destroy(u); /* now it can go */
+    }
     CTEST("many wakes from many threads make a frame, not many, and none is lost") {
         ui *u = jobs();
         J.runs = 0;
@@ -2324,6 +2342,20 @@ FRAME(f_rows) {
     im_popup(u);
     if (R.menu_row == 7) im_item(u, "Seven", NULL);
 }
+static struct { ui_w *list; int count, changes, dids, picked, button; bool buttons, high; } N;
+FRAME(f_no_row) {
+    UNUSED;
+    static const char *const icons[] = {"play"};
+    int row = -1;
+    if (!im_panel(u, "a", "A", 300, 0, 0, 0)) return;
+    N.changes += im_list(u, IM_BELOW, 200, 202, cols, 2, N.count, cell, NULL, NULL);
+    N.list = im_last(u);
+    if (N.high) im_rows(u, 46, NULL);
+    N.dids += im_row(u) != 0;
+    if (N.buttons && im_row_buttons(u, icons, NULL, 1, &row) == 0) N.button = row;
+    im_popup(u);
+    if (im_item(u, "Copy", NULL)) N.picked++;
+}
 static ui *rows_app(int rows) {
     memset(&R, 0, sizeof R);
     R.rows = rows, R.show = -1, R.multi = true, R.words = "Short", R.tip = "", R.menu_row = -1, R.low = 1 << 30;
@@ -2342,6 +2374,37 @@ static const char *picks(void) { /* the first 10 rows */
 static void glide(ui *u) { for (int i = 0; i < 100; i++) ui_tick(u, 0.05), ui_frame_now(u); }
 
 CTEST_SUITE("bigger lists") {
+    CTEST("a list without a row marks none, and the arrows scroll it") {
+        ui *u = app();
+        memset(&N, 0, sizeof N);
+        N.count = 100, N.button = -1;
+        im_start(u, f_no_row, NULL);
+        CHECK(N.list->val == -1 && N.list->scroll_to == 0);
+        click_on(u, N.list);
+        CHECK(N.list->val == -1 && N.changes == 0 && N.dids == 0);
+        double rh = (double)ui_row_h(N.list);
+        ui_key(u, VK_DOWN, 0), ui_key(u, VK_DOWN, 0), ui_key(u, VK_UP, 0);
+        CHECK_NEAR(N.list->scroll_to, rh, 1e-6);
+        ui_key(u, VK_END, 0);
+        CHECK_NEAR(N.list->scroll_to, (double)ui_list_max(N.list), 1e-3);
+        ui_key(u, VK_RETURN, 0), ui_key(u, 'A', UI_CTRL);
+        CHECK(N.list->val == -1 && N.changes == 0 && N.dids == 0);
+        N.high = true, ui_frame_now(u); /* another row height keeps the place */
+        CHECK(N.list->val == -1 && N.list->scroll_to > 0);
+        N.high = false, ui_frame_now(u);
+        ui_key(u, VK_HOME, 0);
+        CHECK(N.list->scroll_to == 0);
+        for (int i = 0; i < 60; i++) ui_tick(u, 0.05);
+        N.buttons = true, ui_frame_now(u);
+        ui_rect b = ui_list_body(N.list);
+        click(u, b.x + b.w - 14, b.y + (float)rh * 2.5f);
+        CHECK(N.button == 2 && N.list->val == -1);
+        CHECK(ui_shot(u, TMP("no_row.png"), 1000, 700, 1));
+        N.count = 0, ui_frame_now(u);
+        click_on(u, N.list), ui_key(u, VK_DOWN, 0);
+        CHECK(N.list->val == -1 && N.changes == 0);
+        ui_destroy(u);
+    }
     CTEST("clicks with Ctrl and Shift, arrows and Ctrl+A select several rows") {
         ui *u = rows_app(10);
         CHECK_EQ_STR(picks(), "..........");

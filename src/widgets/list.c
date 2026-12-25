@@ -77,6 +77,7 @@ void ui_list_rows(ui_w *w, int rows) {
     w->p->u->dirty = true;
 }
 void ui_set_value(ui_w *w, double v) {
+    if (w->no_pick) { ui_list_limit(w), w->p->u->dirty = true; return; }
     w->val = clampd(v, w->lo, w->hi);
     ui_list_show(w, (int)w->val, 0), w->scroll = w->scroll_to;
     w->p->u->dirty = true;
@@ -107,6 +108,7 @@ void ui_list_draw(ui *u, ui_w *w, const ui_look *l) {
     int first = (int)(w->scroll / (double)rh), sel = (int)w->val;
     int over = -1, col;
     if (u->hot != w || u->capture || !ui_list_at(w, u->mx, u->my, &over, &col)) over = -1;
+    if (w->no_pick && !w->nrow_icons) over = -1; /* nothing there to click */
     for (int row = first; row < w->rows; row++) {
         ui_rect q = {b.x, b.y + (float)(row * (double)rh - w->scroll), b.w, rh};
         if (q.y >= b.y + b.h) break;
@@ -168,7 +170,7 @@ void ui_list_draw(ui *u, ui_w *w, const ui_look *l) {
 /* ---- mouse and keyboard ---- */
 void ui_list_pick(ui_w *w, int r, int did, int col, int mods) {
     ui *u = w->p->u;
-    if (!w->rows) return;
+    if (!w->rows || w->no_pick) return;
     r = r < 0 ? 0 : r >= w->rows ? w->rows - 1 : r;
     if (!u->im.did_all) ui_list_show(w, r, 0);
     bool other = r != (int)w->val;
@@ -240,14 +242,30 @@ bool ui_list_right(ui *u, ui_w *w, float x, float y) { /* a right click picks th
     (void)u;
     int i, c;
     if (!ui_list_at(w, x, y, &i, &c)) return false;
+    if (w->no_pick) return true; /* only the menu; im_hover_cell says which row */
     return ui_list_pick(w, i, UI_ROW_RIGHT, c, 0), true;
 }
 bool ui_list_menu_at(const ui_w *w, ui_rect *r) { /* below the selected row */
     if (!w->rows) return false;
-    *r = ui_list_body(w), r->y += (float)((w->val + 1) * (double)ui_row_h(w) - w->scroll), r->h = 0;
+    *r = ui_list_body(w);
+    if (w->no_pick) return r->h = 0, true;
+    r->y += (float)((w->val + 1) * (double)ui_row_h(w) - w->scroll), r->h = 0;
+    return true;
+}
+static bool scroll_key(ui *u, ui_w *w, int vk) { /* a list without a selected row */
+    double rh = (double)ui_row_h(w), page = fmax(rh, (double)ui_list_body(w).h - rh), to = w->scroll_to;
+    if (vk == VK_UP) to -= rh;
+    else if (vk == VK_DOWN) to += rh;
+    else if (vk == VK_PRIOR) to -= page;
+    else if (vk == VK_NEXT) to += page;
+    else if (vk == VK_HOME) to = 0;
+    else if (vk == VK_END) to = list_max(w);
+    else return false;
+    w->scroll_to = clampd(to, 0, list_max(w)), u->dirty = true;
     return true;
 }
 bool ui_list_key(ui *u, ui_w *w, int vk, int mods) {
+    if (w->no_pick) return scroll_key(u, w, vk);
     if (vk == VK_RETURN && w->rows) return ui_list_pick(w, (int)w->val, UI_ROW_ENTER, -1, mods), true;
     if (w->multi && w->rows && vk == 'A' && mods & UI_CTRL) {
         u->im.did_all = true;
@@ -283,6 +301,11 @@ bool im_list(ui *u, im_pos pos, float w, float h, const ui_column *cols, int nco
     if (count < n->rows) n->rows = count, ui_list_limit(n), u->dirty = true;
     SET(n->rows, count);
     n->hi = count > 0 ? count - 1 : 0;
+    n->no_pick = !at;
+    if (!at) {
+        SET(n->val, -1);
+        return false;
+    }
     if (now) *at = (int)(n->val = clampd(n->val, 0, n->hi)); /* the rows may have changed since the click, above this call */
     else if (*at == IM_TOP) ui_list_rows(n, count), *at = n->pivot = 0;
     else if (n->val != clampd(*at, 0, n->hi)) ui_set_value(n, *at), n->pivot = (int)n->val;

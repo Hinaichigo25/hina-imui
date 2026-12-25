@@ -66,7 +66,10 @@ static void forget_old(ui *u, ui_panel *p) {
 }
 void ui_destroy(ui *u) {
     if (!u) return;
-    ui_jobs_free(u);
+    if (!ui_jobs_free(u)) { /* a job still runs and uses this: it goes when the program ends */
+        ui_terms_free(u);
+        return;
+    }
     for (int i = 0; i < u->npanels; i++) {
         for (ui_w *w = u->panels[i]->first, *n; w; w = n) {
             n = w->next;

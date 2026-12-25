@@ -127,6 +127,14 @@ void im_term_stop(im_term *t) {
     term_free(t->screen);
     free(t->got), free(t->sent), free(t);
 }
+/* Before each frame, for all of them: one that is not shown answers its program's questions too, and its output does not pile up. */
+void ui_terms_read(ui *u) {
+    for (im_term *t = u->terms; t; t = t->next) {
+        EnterCriticalSection(&t->lock);
+        if (t->ngot) term_feed(t->screen, t->got, t->ngot), t->ngot = 0, u->dirty = true;
+        LeaveCriticalSection(&t->lock);
+    }
+}
 void ui_terms_free(ui *u) {
     while (u->terms) im_term_stop(u->terms);
 }
@@ -165,7 +173,7 @@ static void key(im_term *t, int vk, int mods) {
         if (with > 1) snprintf(s, sizeof s, "\x1b[%d;%d~", n, with);
         else snprintf(s, sizeof s, "\x1b[%d~", n);
     } else if (vk >= VK_F1 && vk <= VK_F12) snprintf(s, sizeof s, "%s", fkeys[vk - VK_F1]);
-    else if (vk == VK_RETURN) snprintf(s, sizeof s, alt ? "\x1b\r" : "\r");
+    else if (vk == VK_RETURN) snprintf(s, sizeof s, alt || shift ? "\x1b\r" : "\r"); /* with Shift: a new line, where a plain Enter would send */
     else if (vk == VK_BACK) snprintf(s, sizeof s, ctrl ? "\x08" : "\x7f");
     else if (vk == VK_TAB) snprintf(s, sizeof s, shift ? "\x1b[Z" : "\t");
     else if (vk == VK_ESCAPE) snprintf(s, sizeof s, "\x1b");
@@ -331,10 +339,6 @@ void im_terminal(ui *u, im_pos pos, float w, float h, im_term *t) {
         if (t->console) ((resize_fn)(void *)conpty("ResizePseudoConsole"))(t->console, (COORD){(SHORT)cols, (SHORT)rows});
         t->selected = false, u->dirty = true;
     }
-    /* what the program wrote since the last frame */
-    EnterCriticalSection(&t->lock);
-    if (t->ngot) term_feed(s, t->got, t->ngot), t->ngot = 0, u->dirty = true;
-    LeaveCriticalSection(&t->lock);
     int old = term_lines(s) - s->rows;
     t->back = t->back > old ? old : t->back;
     if (keys && k.text) im_term_send(t, k.text), t->back = 0, t->selected = false;

@@ -992,6 +992,8 @@ static LRESULT CALLBACK copy_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return copy_ui && ui_shell_proc(copy_ui, h, m, wp, lp, &r) ? r : DefWindowProcW(h, m, wp, lp);
 }
 
+static DWORD WINAPI let_go(void *mutex) { return Sleep(300), CloseHandle(mutex), 0; }
+
 CTEST_SUITE("outside the window") {
     CTEST("the tray's menu is made of the items after im_tray, and a pick comes back as theirs") {
         ui *u = app();
@@ -1048,6 +1050,7 @@ CTEST_SUITE("outside the window") {
         im_start(u, f_tray, NULL);
         CHECK(ui_only_copy(name, "ignored")); /* the first */
         CHECK(!ui_only_copy_wait(name, "nobody there yet", 100)); /* no window: gives way all the same */
+        CHECK(!ui_only_copy_answered()); /* and says that nobody took it */
         WNDCLASSW wc = {.lpfnWndProc = copy_proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"HinaImuiCopyTest"};
         RegisterClassW(&wc);
         HWND h = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, wc.hInstance, NULL);
@@ -1056,9 +1059,13 @@ CTEST_SUITE("outside the window") {
         CHECK(!ui_only_copy_wait(name, "C:/Projects/\xe6\x97\xa5\xe6\x9c\xac", 100));
         CHECK_EQ_INT(O.seconds, 1);
         CHECK_EQ_STR(O.handed, "C:/Projects/\xe6\x97\xa5\xe6\x9c\xac");
+        CHECK(ui_only_copy_answered());
         CHECK(!ui_only_copy_wait(name, NULL, 100));
         CHECK(O.seconds == 2 && !O.handed[0]);
         ui_frame_now(u);
+        CHECK_EQ_INT(O.seconds, 2);
+        u->quit = true; /* it is on its way out: it takes nothing more */
+        CHECK(!ui_only_copy_wait(name, "too late", 100) && !ui_only_copy_answered());
         CHECK_EQ_INT(O.seconds, 2);
         ui_copy_window(NULL), copy_ui = NULL;
         DestroyWindow(h);
@@ -1066,6 +1073,19 @@ CTEST_SUITE("outside the window") {
         CHECK(ui_only_copy(name, NULL)); /* the first one is gone: this is the first again */
         ui_only_copy_end();
         ui_destroy(u);
+    }
+    CTEST("a copy that is closing is waited for, and then this one is the first") {
+        char name[64];
+        WCHAR mutex[100];
+        snprintf(name, sizeof name, "hina-imui test closing %lu", (unsigned long)GetCurrentProcessId());
+        swprintf(mutex, 100, L"Local\\hina-imui.%hs", name);
+        HANDLE other = CreateMutexW(NULL, FALSE, mutex), t = CreateThread(NULL, 0, let_go, other, 0, NULL);
+        CHECK(other && t);
+        ULONGLONG since = GetTickCount64();
+        CHECK(ui_only_copy(name, NULL));
+        CHECK(GetTickCount64() - since >= 250);
+        WaitForSingleObject(t, INFINITE), CloseHandle(t);
+        ui_only_copy_end();
     }
     CTEST("starting with Windows is a line in a list, for this exe") {
         const WCHAR *key = L"Software\\hina-imui-test";
@@ -1259,6 +1279,8 @@ FRAME(f_term) {
     im_label(u, IM_BELOW, IM_FILL, UI_text, "below");
 }
 
+FRAME(f_nothing) { UNUSED; (void)u; }
+
 CTEST_SUITE("terminal screen") {
     CTEST("text goes on in the next line and scrolls away at the bottom") {
         term *t = term_new(10, 3, NULL, NULL);
@@ -1370,6 +1392,8 @@ CTEST_SUITE("terminal") {
         click_on(u, TT.w);
         ui_type(u, L"dir "), ui_type(u, L"\x65e5"), ui_key(u, 'D', 0), ui_key(u, VK_RETURN, 0);
         CHECK_EQ_STR(ui_term_sent(TT.t), "dir \xe6\x97\xa5\r");
+        ui_key(u, VK_RETURN, UI_SHIFT), ui_key(u, VK_RETURN, UI_ALT);
+        CHECK_EQ_STR(ui_term_sent(TT.t), "\x1b\r\x1b\r");
         ui_key(u, VK_UP, 0), ui_key(u, VK_LEFT, UI_CTRL), ui_key(u, VK_TAB, 0), ui_key(u, VK_TAB, UI_SHIFT), ui_key(u, VK_ESCAPE, 0);
         CHECK_EQ_STR(ui_term_sent(TT.t), "\x1b[A\x1b[1;5D\t\x1b[Z\x1b");
         ui_key(u, 'C', UI_CTRL), ui_key(u, 'D', UI_CTRL), ui_key(u, VK_BACK, 0), ui_key(u, VK_DELETE, 0), ui_key(u, VK_F5, 0), ui_key(u, VK_HOME, 0);
@@ -1427,6 +1451,20 @@ CTEST_SUITE("terminal") {
         ui_key(u, VK_PRIOR, UI_SHIFT), ui_key(u, VK_NEXT, UI_SHIFT), ui_type(u, L"a"); /* typing shows the newest again */
         CHECK_EQ_STR(ui_term_sent(TT.t), "a");
         ui_destroy(u); /* frees the terminal too */
+    }
+    CTEST("a terminal that is never shown is kept up with") {
+        ui *u = app();
+        im_start(u, f_nothing, NULL);
+        im_term *t = im_term_start(u, "cmd.exe /d /c echo hello from behind", NULL);
+        CHECK(t != NULL);
+        if (!t) { ui_destroy(u); return; }
+        bool seen = false;
+        for (int i = 0; i < 400 && !seen; i++) {
+            Sleep(25), ui_tick(u, 0.2); /* as when minimized */
+            for (int line = 0; line < term_lines(ui_term_screen(t)); line++) seen |= strstr(line_text(ui_term_screen(t), line), "hello from behind") != NULL;
+        }
+        CHECK(seen);
+        ui_destroy(u);
     }
     CTEST("a real program runs in it, and ends") {
         ui *u = app();

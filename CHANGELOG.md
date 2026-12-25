@@ -2,6 +2,17 @@
 
 The middle number goes up when an app may have to change its code, the last one when it does not.
 
+## 0.5.6
+
+- `im_jobs_wait`: how long a closed window waits for jobs that do not stop. After that `im_run` returns and
+  `im_jobs_left` is true. Without the call it waits as long as it takes, as before.
+- `ui_only_copy` waits for a copy that is just closing, up to 30 seconds, and then this one is the first. It gave up
+  after 3 seconds, and the user saw nothing. `ui_only_copy_answered` tells whether the other copy took what was handed
+  over: false when it hangs.
+- `im_list` with `NULL` for the row shows rows without marking one. It crashed.
+- A terminal that is not shown is kept up with: it answers its program, and its output no longer piles up in memory.
+- Shift+Enter in a terminal sends Esc and Enter, as Alt+Enter does: a new line in programs whose prompt has several.
+
 ## 0.5.5
 
 - The month of `im_date` and of a table's date column has a Today button at its bottom. It picks today's date by the PC's

@@ -1,6 +1,6 @@
 # hina-imui: an immediate-mode UI library for Windows desktop apps. See README.md for how a project uses it.
 cmake_minimum_required(VERSION 3.21)
-project(hina_imui VERSION 0.5.5 LANGUAGES C)
+project(hina_imui VERSION 0.5.6 LANGUAGES C)
 
 option(HINA_IMUI_BUILD_DEMO "Build the widget demo" ${PROJECT_IS_TOP_LEVEL})
 option(HINA_IMUI_BUILD_TESTS "Build the tests" ${PROJECT_IS_TOP_LEVEL})

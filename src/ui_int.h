@@ -107,6 +107,7 @@ struct ui_w {
     bool own_h;               /* im_rows was called in the last frame */
     ui_draw_cell_fn draw_cell;
     bool *multi;              /* im_multi: one for each row */
+    bool no_pick;             /* im_list without a row: nothing is selected, and val is -1 */
     int pivot, pivot_was;     /* where Shift selects from; the same before im_list moved it for this frame */
     int sort_col;
     bool sortable, sort_desc;
@@ -231,6 +232,8 @@ struct im {                    /* im.c */
     bool pick_taken;           /* and whether im_picked gave it already */
     bool more;                 /* this pass took a job's result: run another so everything shows it */
     im_job *jobs;
+    bool job_limit;            /* im_jobs_wait was called: */
+    double job_wait;
     double wake_t;             /* how long a wake has waited for a repaint */
     /* the only fields other threads touch */
     _Atomic(HWND) wnd;
@@ -384,8 +387,9 @@ ui *im_ready(const char *title, float w, float h, void (*frame)(ui *u, void *app
 bool ui_shortcut(ui *u, int vk, int mods);   /* offers a key to the app's im_key calls. True: taken */
 void ui_mouse_event(ui_w *w, int what, float x, float y);
 void ui_later_run(ui *u);
-void ui_jobs_end(ui *u);                     /* stops and waits for every job */
-void ui_jobs_free(ui *u);
+bool ui_jobs_end(ui *u);                     /* stops and waits for every job. False: one still runs, see im_jobs_wait */
+bool ui_jobs_free(ui *u);
+void ui_terms_read(ui *u);                   /* widgets/terminal.c: what the programs wrote goes on their screens */
 void ui_frame_now(ui *u);                    /* runs the app's frame function, if it has one */
 void ui_event(ui *u, int kind, const void *what); /* the user changed this widget or picked this menu item */
 void ui_keys_event(ui_w *w, int vk, int mods, const char *text); /* for a canvas that takes the keyboard */
