@@ -66,8 +66,10 @@ void ui_icons_free(ui *u) {
 }
 void ui_gfx_free(ui *u) {
     ui_icons_free(u);
+    free(u->icons);
     texts_free(u);
     free(u->texts);
+    RELEASE(u->round);
     RELEASE(u->as_typed);
     RELEASE(u->dots);
     RELEASE(u->fmt);
@@ -135,6 +137,57 @@ void ui_circle(ui *u, float cx, float cy, float radius, ui_rgb fill, ui_rgb line
     d2_FillEllipse(u->rt, &e, (ID2D1Brush *)u->br);
     ui_brush(u, line);
     d2_DrawEllipse(u->rt, &e, (ID2D1Brush *)u->br, u->th.line * k, NULL);
+}
+void ui_ring(ui *u, float cx, float cy, float radius, float width, ui_rgb c) {
+    float k = u->scale;
+    D2D1_ELLIPSE e = {{cx * k, cy * k}, radius * k, radius * k};
+    ui_brush(u, c);
+    d2_DrawEllipse(u->rt, &e, (ID2D1Brush *)u->br, width * k, NULL);
+}
+void ui_dashes(ui *u, float x0, float y0, float x1, float y1, float width, float dash, ui_rgb c) {
+    float len = hypotf(x1 - x0, y1 - y0), dx = (x1 - x0) / len, dy = (y1 - y0) / len;
+    dash = fmaxf(dash, 1);
+    for (int i = 0; (float)i * 2 * dash < len; i++) { /* nothing for a line without a length: len is 0 */
+        float a = (float)i * 2 * dash, b = fminf(a + dash, len);
+        ui_rule(u, x0 + dx * a, y0 + dy * a, x0 + dx * b, y0 + dy * b, width, c);
+    }
+}
+static ID2D1PathGeometry *path_of(ui *u, const ui_point *p, int n, bool filled, bool closed) {
+    ID2D1PathGeometry *g = NULL;
+    ID2D1GeometrySink *k = NULL;
+    if (FAILED(d2_CreatePathGeometry(u->d2d, &g))) return NULL;
+    bool ok = SUCCEEDED(d2_Open(g, &k));
+    if (ok) {
+        for (int i = 0; i < n; i++) {
+            D2D1_POINT_2F at = {p[i].x * u->scale, p[i].y * u->scale};
+            if (i) d2_AddLine(k, at);
+            else d2_BeginFigure(k, at, filled ? D2D1_FIGURE_BEGIN_FILLED : D2D1_FIGURE_BEGIN_HOLLOW);
+        }
+        d2_EndFigure(k, closed ? D2D1_FIGURE_END_CLOSED : D2D1_FIGURE_END_OPEN);
+        ok = SUCCEEDED(d2_Close(k));
+    }
+    RELEASE(k);
+    if (!ok) RELEASE(g);
+    return g;
+}
+void ui_polygon(ui *u, const ui_point *p, int n, ui_rgb c) {
+    ID2D1PathGeometry *g = n > 2 ? path_of(u, p, n, true, true) : NULL;
+    if (!g) return;
+    ui_brush(u, c);
+    d2_FillGeometry(u->rt, (ID2D1Geometry *)g, (ID2D1Brush *)u->br, NULL);
+    RELEASE(g);
+}
+void ui_lines(ui *u, const ui_point *p, int n, bool closed, float width, ui_rgb c) {
+    if (!u->round) {
+        const D2D1_STROKE_STYLE_PROPERTIES how = {.startCap = D2D1_CAP_STYLE_ROUND, .endCap = D2D1_CAP_STYLE_ROUND, .dashCap = D2D1_CAP_STYLE_ROUND,
+                                                  .lineJoin = D2D1_LINE_JOIN_ROUND, .miterLimit = 10, .dashStyle = D2D1_DASH_STYLE_SOLID};
+        d2_CreateStrokeStyle(u->d2d, &how, NULL, 0, &u->round);
+    }
+    ID2D1PathGeometry *g = n > 1 ? path_of(u, p, n, false, closed && n > 2) : NULL;
+    if (!g) return;
+    ui_brush(u, c);
+    d2_DrawGeometry(u->rt, (ID2D1Geometry *)g, (ID2D1Brush *)u->br, width * u->scale, u->round);
+    RELEASE(g);
 }
 void ui_clip(ui *u, ui_rect r) {
     D2D1_RECT_F d = ui_dev(u, r);
@@ -532,7 +585,13 @@ void ui_icon(ui *u, const char *name, ui_rect r) {
     for (int i = 0; i < u->nicons && !ic; i++)
         if (!strcmp(u->icons[i]->name, name)) ic = u->icons[i];
     if (!ic) {
-        if (u->nicons == 64 || !(ic = load_icon(u, name))) return;
+        if (u->nicons == u->cap_icons) {
+            int cap = u->cap_icons ? u->cap_icons * 2 : 64;
+            icon **more = realloc(u->icons, (size_t)cap * sizeof *more);
+            if (!more) return;
+            u->icons = more, u->cap_icons = cap;
+        }
+        if (!(ic = load_icon(u, name))) return;
         u->icons[u->nicons++] = ic;
     }
     D2D1_RECT_F d = ui_dev(u, r);

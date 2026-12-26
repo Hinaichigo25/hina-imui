@@ -1,12 +1,14 @@
-/* markdown.c - im_markdown: shows Markdown text: headings, lists, bold, code and links to click. The text can be selected
- * and copied. What it does not know (tables, pictures) shows as it was written. */
+/* markdown.c - im_markdown: shows Markdown text: headings, lists, tables, bold, code and links to click. The text can be
+ * selected and copied. What it does not know (pictures) shows as it was written. */
 #include "widget.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { B_TEXT, B_H1, B_H2, B_H3, B_ITEM, B_CODE, B_QUOTE, B_RULE };
+enum { B_TEXT, B_H1, B_H2, B_H3, B_ITEM, B_CODE, B_QUOTE, B_RULE, B_CELL };
+#define COLUMNS 32
+#define CELL_PAD 7.0f /* beside a cell's text; above and below it, 3 */
 typedef struct span { int at, n, link; bool bold, italic, code; } span; /* at: in the block's text. link: which, or -1 */
 typedef struct block {
     int kind, depth;           /* depth: how far in a list item is */
@@ -14,9 +16,13 @@ typedef struct block {
     int at, n;                 /* its text in markdown.text */
     int span, nspans;
     bool open;                 /* the next line may go on in it */
+    int col, align;            /* a cell of a table: a block of its own. align: DirectWrite's */
+    bool head, start;          /* in the first row; in a table's first cell */
+    float table_w;             /* how wide its table is */
     IDWriteTextLayout *lay;
     float x, y, h;             /* from the top left of all of it, in logical pixels */
 } block;
+typedef struct mark { size_t byte; int at; } mark; /* a line of the app's text starts here, and here in markdown.text */
 typedef struct markdown {
     unsigned sum;              /* of the app's text, to see when it is another */
     WCHAR *text;               /* what shows, without the marks: the blocks one after the other, a \n behind each */
@@ -25,6 +31,10 @@ typedef struct markdown {
     span *spans;
     char **links;
     int nblocks, nspans, nlinks, cap_blocks, cap_spans, cap_links;
+    mark *marks;
+    int nmarks, cap_marks;
+    int want;                  /* scroll to this place in text at the next chance, or -1; */
+    bool want_top;             /* a heading: right to the top */
     float lay_w, lay_px, total;
     int anchor, caret;         /* the selection, in text */
     int pressed;               /* the link the mouse went down on, or -1 */
@@ -43,7 +53,7 @@ static void *grown(void *p, int *cap, int n, size_t each) {
 static void clear(markdown *m) {
     for (int i = 0; i < m->nblocks; i++) RELEASE(m->blocks[i].lay);
     for (int i = 0; i < m->nlinks; i++) free(m->links[i]);
-    m->nblocks = m->nspans = m->nlinks = m->ntext = 0, m->lay_w = 0;
+    m->nblocks = m->nspans = m->nlinks = m->ntext = m->nmarks = 0, m->lay_w = 0, m->want = -1;
 }
 static block *add_block(markdown *m, int kind) {
     m->blocks = grown(m->blocks, &m->cap_blocks, m->nblocks, sizeof *m->blocks);
@@ -127,6 +137,54 @@ static void inline_text(markdown *m, block *b, const WCHAR *s, const WCHAR *e, s
 static void end_block(markdown *m, block *b) { /* the \n between blocks, which is not part of either */
     if (b) m->text[m->ntext++] = '\n', b->open = false;
 }
+static void add_mark(markdown *m, size_t byte) {
+    m->marks = grown(m->marks, &m->cap_marks, m->nmarks, sizeof *m->marks);
+    m->marks[m->nmarks++] = (mark){byte, m->ntext};
+}
+
+/* ---- tables ---- */
+typedef struct cell { WCHAR *s, *e; } cell;
+static int cells_of(WCHAR *s, WCHAR *e, cell *out) { /* "| a | b |", also without the outer bars. 0: not a row, or too many */
+    int n = 0;
+    bool bar = false;
+    while (e > s && (e[-1] == ' ' || e[-1] == '\t')) e--;
+    while (s < e && (*s == ' ' || *s == '\t')) s++;
+    if (s < e && *s == '|') s++, bar = true;
+    while (s < e || !n) {
+        WCHAR *z = s;
+        while (z < e && *z != '|') z += *z == '\\' && z + 1 < e ? 2 : 1;
+        bar |= z < e;
+        if (n == COLUMNS) return 0;
+        cell c = {s, z};
+        while (c.s < c.e && (*c.s == ' ' || *c.s == '\t')) c.s++;
+        while (c.e > c.s && (c.e[-1] == ' ' || c.e[-1] == '\t')) c.e--;
+        out[n++] = c, s = z + 1;
+    }
+    return bar ? n : 0;
+}
+static bool dashes(const cell *c, int n, int *align) { /* the row under the first one: | --- | :---: | ---: | */
+    for (int i = 0; i < n; i++) {
+        const WCHAR *s = c[i].s, *e = c[i].e;
+        bool left = s < e && *s == ':', right = e - s > 1 && e[-1] == ':';
+        s += left, e -= right;
+        if (s >= e) return false;
+        for (; s < e; s++)
+            if (*s != '-') return false;
+        align[i] = !right ? 0 : left ? DWRITE_TEXT_ALIGNMENT_CENTER : DWRITE_TEXT_ALIGNMENT_TRAILING;
+    }
+    return true;
+}
+static void add_row(markdown *m, const cell *c, int n, const int *align, bool head) { /* a \t between its cells, so a copied table pastes as one */
+    for (int i = 0; i < n; i++) {
+        block *b = add_block(m, B_CELL);
+        b->col = i, b->align = align[i], b->head = head, b->start = head && !i;
+        WCHAR *to = c[i].s;
+        for (const WCHAR *q = c[i].s; q < c[i].e; q++) /* \| is a bar, in code too */
+            if (!(*q == '\\' && q + 1 < c[i].e && q[1] == '|')) *to++ = *q;
+        inline_text(m, b, c[i].s, to, (style){.link = -1});
+        m->text[m->ntext++] = i < n - 1 ? '\t' : '\n';
+    }
+}
 static void parse(markdown *m, const char *utf8) {
     int n = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, NULL, 0);
     WCHAR *in = malloc(((size_t)n + 1) * sizeof *in);
@@ -138,7 +196,12 @@ static void parse(markdown *m, const char *utf8) {
     const style plain = {.link = -1};
     block *b = NULL; /* the one that is open */
     bool code = false;
+    int cols = 0, align[COLUMNS]; /* of the table we are in */
+    const char *line = utf8;
     for (const WCHAR *s = in, *next; n > 1 && *s; s = next) {
+        add_mark(m, (size_t)(line - utf8));
+        const char *nl = strchr(line, '\n');
+        line = nl ? nl + 1 : line + strlen(line);
         const WCHAR *e = s;
         while (*e && *e != '\n') e++;
         next = *e ? e + 1 : e;
@@ -154,6 +217,27 @@ static void parse(markdown *m, const char *utf8) {
                 for (const WCHAR *q = s; q < e; q++) put(m, b, *q == '\t' ? ' ' : *q, plain);
             }
             continue;
+        }
+        cell row[COLUMNS], under[COLUMNS];
+        int nrow = cells_of(in + (s - in), in + (e - in), row);
+        if (cols && nrow) {
+            add_row(m, row, nrow < cols ? nrow : cols, align, false);
+            continue;
+        }
+        cols = 0;
+        if (nrow) {
+            const WCHAR *z = next;
+            while (*z && *z != '\n') z++;
+            WCHAR *from = in + (next - in), *to = in + (z - in);
+            if (to > from && to[-1] == '\r') to--;
+            if (cells_of(from, to, under) == nrow && dashes(under, nrow, align)) {
+                if (b && b->open) end_block(m, b);
+                b = NULL, cols = nrow;
+                add_row(m, row, nrow, align, true);
+                next = *z ? z + 1 : z;
+                nl = strchr(line, '\n'), line = nl ? nl + 1 : line + strlen(line);
+                continue;
+            }
         }
         if (t == e) { /* an empty line ends what was open */
             if (b && b->open) end_block(m, b);
@@ -195,6 +279,7 @@ static void parse(markdown *m, const char *utf8) {
     }
     if (b && (b->open || code)) end_block(m, b);
     m->text[m->ntext] = 0;
+    add_mark(m, strlen(utf8));
     free(in);
     m->anchor = m->caret = 0, m->pressed = -1;
 }
@@ -205,13 +290,102 @@ static ui_rect inner(const ui_w *w) {
     return (ui_rect){r.x + 10, r.y + 8, r.w - 30, r.h - 16};
 }
 static float size_of(const block *b) { return b->kind == B_H1 ? 2.0f : 1.0f; } /* a pixel font is only sharp at whole sizes */
+static void look(const markdown *m, const block *b) { /* what its marks do to its shape */
+    for (int s = 0; s < b->nspans; s++) {
+        const span *sp = &m->spans[b->span + s];
+        DWRITE_TEXT_RANGE where = {(UINT32)sp->at, (UINT32)sp->n};
+        if (sp->italic) IDWriteTextLayout_SetFontStyle(b->lay, 1 /* DWRITE_FONT_STYLE_OBLIQUE */, where);
+        if (sp->link >= 0) IDWriteTextLayout_SetUnderline(b->lay, TRUE, where);
+    }
+}
+/* A table from block i on, at y. Columns are as wide as their widest text; when that is too much together, the wide ones share
+ * what the narrow ones leave, and their text wraps. Returns the block after it, and *y below it. */
+static int lay_table(ui *u, markdown *m, int i, float width, float *y) {
+    float cw[COLUMNS] = {0}, left[COLUMNS], px = floorf(u->th.font_size * u->scale + 0.5f), row = u->th.row_height, h = ui_px(u, row);
+    int end = i, cols = 0;
+    for (; end < m->nblocks && m->blocks[end].kind == B_CELL && (end == i || !m->blocks[end].start); end++) {
+        block *b = &m->blocks[end];
+        DWRITE_TEXT_METRICS tm = {0};
+        cols = b->col >= cols ? b->col + 1 : cols;
+        RELEASE(b->lay);
+        if (!b->n || !(b->lay = ui_layout(u, m->text + b->at, b->n, 1e5f))) continue;
+        IDWriteTextFormat_SetLineSpacing((IDWriteTextFormat *)b->lay, DWRITE_LINE_SPACING_METHOD_UNIFORM, h, floorf((h - px) / 2) + floorf(px * 0.85f));
+        look(m, b);
+        IDWriteTextLayout_GetMetrics(b->lay, &tm);
+        cw[b->col] = fmaxf(cw[b->col], ceilf(tm.width / u->scale) + 1);
+    }
+    float room = width - 2 * CELL_PAD * (float)cols, sum = 0, share = 1e6f;
+    for (int c = 0; c < cols; c++) sum += cw[c] = fmaxf(cw[c], 12);
+    if (sum > room) {
+        float rest = room;
+        int wide = cols;
+        for (bool again = true; again && wide;) {
+            again = false, share = rest / (float)wide, rest = room, wide = 0;
+            for (int c = 0; c < cols; c++) {
+                if (cw[c] <= share) rest -= cw[c];
+                else wide++;
+            }
+            again = wide && rest / (float)wide > share + 0.5f;
+        }
+        sum = 0;
+        for (int c = 0; c < cols; c++) sum += cw[c] = fmaxf(12, fminf(cw[c], floorf(share)));
+    }
+    float x = 0, tall = 0;
+    for (int c = 0; c < cols; c++) left[c] = x + CELL_PAD, x += cw[c] + 2 * CELL_PAD;
+    for (int k = i, first = i; k < end; k++) {
+        block *b = &m->blocks[k];
+        DWRITE_TEXT_METRICS tm = {0};
+        if (!b->col) first = k, tall = row;
+        b->x = left[b->col], b->y = *y + 3, b->table_w = x;
+        if (b->lay) {
+            IDWriteTextLayout_SetMaxWidth(b->lay, ui_px(u, cw[b->col]));
+            IDWriteTextFormat_SetWordWrapping((IDWriteTextFormat *)b->lay, DWRITE_WORD_WRAPPING_WRAP);
+            if (b->align) IDWriteTextLayout_SetTextAlignment(b->lay, b->align);
+            IDWriteTextLayout_GetMetrics(b->lay, &tm);
+            tall = fmaxf(tall, tm.height / u->scale);
+        }
+        if (k + 1 < end && m->blocks[k + 1].col) continue;
+        for (int q = first; q <= k; q++) m->blocks[q].h = tall;
+        *y += tall + 6;
+    }
+    return end;
+}
+static const block *block_at(const markdown *m, int at) { /* the one this place in the text is in */
+    for (int i = 0; i < m->nblocks; i++)
+        if (m->blocks[i].at + m->blocks[i].n > at) return &m->blocks[i];
+    return m->nblocks ? &m->blocks[m->nblocks - 1] : NULL;
+}
+static void go(ui *u, ui_w *w) { /* im_show_heading, im_show_byte */
+    markdown *m = of(w);
+    const block *b = block_at(m, m->want);
+    float y = b ? b->y : 0, view = inner(w).h, row = u->th.row_height;
+    if (b && b->lay && m->want > b->at) {
+        FLOAT hx, hy;
+        DWRITE_HIT_TEST_METRICS h;
+        if (SUCCEEDED(IDWriteTextLayout_HitTestTextPosition(b->lay, (UINT32)(m->want - b->at), FALSE, &hx, &hy, &h))) y += h.top / u->scale;
+    }
+    double max = ui_bar_max((double)m->total, (double)view);
+    bool seen = y >= (float)w->scroll && y + row <= (float)w->scroll + view;
+    if (m->want_top || !seen) w->scroll = floor(clampd((double)(m->want_top ? y : y - floorf(view / 3)), 0, max));
+    m->want = -1;
+}
+static void lay_all(ui *u, ui_w *w);
 static void lay_out(ui *u, ui_w *w) {
+    lay_all(u, w);
+    if (of(w)->want >= 0) go(u, w);
+}
+static void lay_all(ui *u, ui_w *w) {
     markdown *m = of(w);
     float width = fmaxf(40, inner(w).w), px = floorf(u->th.font_size * u->scale + 0.5f), y = 0, row = u->th.row_height;
     if (m->lay_w == width && m->lay_px == px) return;
     for (int i = 0; i < m->nblocks; i++) {
         block *b = &m->blocks[i];
         const block *prev = i ? b - 1 : NULL;
+        if (b->kind == B_CELL) {
+            y += prev ? 8 : 0;
+            i = lay_table(u, m, i, width, &y) - 1;
+            continue;
+        }
         float k = size_of(b), h = ui_px(u, row * k), fpx = px * k;
         RELEASE(b->lay);
         b->x = b->kind == B_ITEM ? 18 + 18 * (float)b->depth : b->kind == B_QUOTE ? 14 : b->kind == B_CODE ? 8 : 0;
@@ -224,12 +398,7 @@ static void lay_out(ui *u, ui_w *w) {
             IDWriteTextFormat_SetWordWrapping((IDWriteTextFormat *)b->lay, DWRITE_WORD_WRAPPING_WRAP);
             IDWriteTextFormat_SetLineSpacing((IDWriteTextFormat *)b->lay, DWRITE_LINE_SPACING_METHOD_UNIFORM, h, floorf((h - fpx) / 2) + floorf(fpx * 0.85f));
             if (k != 1) IDWriteTextLayout_SetFontSize(b->lay, fpx, all);
-            for (int s = 0; s < b->nspans; s++) {
-                const span *sp = &m->spans[b->span + s];
-                DWRITE_TEXT_RANGE where = {(UINT32)sp->at, (UINT32)sp->n};
-                if (sp->italic) IDWriteTextLayout_SetFontStyle(b->lay, 1 /* DWRITE_FONT_STYLE_OBLIQUE */, where);
-                if (sp->link >= 0) IDWriteTextLayout_SetUnderline(b->lay, TRUE, where);
-            }
+            look(m, b);
             IDWriteTextLayout_GetMetrics(b->lay, &tm);
             b->h = fmaxf(b->h, tm.height / u->scale);
         }
@@ -254,6 +423,7 @@ static int text_at(ui *u, ui_w *w, float x, float y, int *link) {
         const block *b = &m->blocks[i];
         bool last = i == m->nblocks - 1;
         if (!last && ty >= b[1].y - 1) continue;
+        while (b->kind == B_CELL && b->col && x - in.x < b->x - CELL_PAD) b--;
         if (!b->lay || ty < b->y) return b->at;
         BOOL trail, inside;
         DWRITE_HIT_TEST_METRICS h;
@@ -305,9 +475,13 @@ static void draw(ui *u, ui_w *w, const ui_look *l) {
         float x = in.x + b->x, y = in.y + b->y - (float)w->scroll, row = u->th.row_height;
         if (y > in.y + in.h + 8) break;
         if (y + b->h < in.y - 8) continue;
-        ui_rgb ink = C(u, b->kind >= B_H1 && b->kind <= B_H3 ? UI_text_key : b->kind == B_QUOTE ? UI_text_dim : UI_text), behind = back;
+        ui_rgb ink = C(u, b->kind >= B_H1 && b->kind <= B_H3 ? UI_text_key : b->kind == B_QUOTE ? UI_text_dim : b->head ? UI_text_key : UI_text), behind = b->head ? C(u, UI_title) : back;
         if (b->kind == B_RULE) ui_fill(u, (ui_rect){in.x, floorf(y), in.w, 1}, C(u, UI_edge));
         if (b->kind == B_H2) ui_fill(u, (ui_rect){in.x, floorf(y + b->h + 2), in.w, 1}, C(u, UI_outline));
+        if (b->kind == B_CELL && !b->col) {
+            if (b->head) ui_fill(u, (ui_rect){in.x, y - 3, b->table_w, b->h + 6}, behind);
+            ui_fill(u, (ui_rect){in.x, floorf(y + b->h + 2), b->table_w, 1}, C(u, b->head ? UI_edge : UI_outline));
+        }
         if (b->kind == B_QUOTE) ui_fill(u, (ui_rect){in.x + 2, y, 3, b->h}, C(u, UI_edge));
         if (b->kind == B_CODE) {
             ui_rect box = {in.x, y - 6, in.w, b->h + 12};
@@ -338,7 +512,7 @@ static void draw(ui *u, ui_w *w, const ui_look *l) {
 }
 
 /* ---- mouse and keyboard ---- */
-static bool gap(WCHAR c) { return c == ' ' || c == '\n'; }
+static bool gap(WCHAR c) { return c == ' ' || c == '\n' || c == '\t'; }
 static void press(ui *u, ui_w *w, float x, float y, int clicks, int mods) {
     markdown *m = of(w);
     lay_out(u, w);
@@ -350,8 +524,8 @@ static void press(ui *u, ui_w *w, float x, float y, int clicks, int mods) {
         while (m->caret < m->ntext && !gap(m->text[m->caret])) m->caret++;
         m->pressed = -1;
     } else if (clicks == 3) { /* the paragraph */
-        while (m->anchor > 0 && m->text[m->anchor - 1] != '\n') m->anchor--;
-        while (m->caret < m->ntext && m->text[m->caret] != '\n') m->caret++;
+        while (m->anchor > 0 && m->text[m->anchor - 1] != '\n' && m->text[m->anchor - 1] != '\t') m->anchor--;
+        while (m->caret < m->ntext && m->text[m->caret] != '\n' && m->text[m->caret] != '\t') m->caret++;
         m->pressed = -1;
     }
     if (clicks >= 2) u->capture = NULL; /* letting go must not select from here again */
@@ -409,7 +583,7 @@ static void freed(ui_w *w) {
     markdown *m = of(w);
     if (!m) return;
     clear(m);
-    free(m->text), free(m->blocks), free(m->spans), free(m->links), free(m);
+    free(m->text), free(m->blocks), free(m->spans), free(m->links), free(m->marks), free(m);
 }
 static const ui_kind markdown_kind = {.draw = draw, .press = press, .drag = drag, .click = click, .wheel = wheel, .part = part, .key = key,
                                       .freed = freed, .cursor = UI_IBEAM, .quiet = true};
@@ -454,12 +628,55 @@ bool im_markdown(ui *u, im_pos pos, float w, float h, const char *text) {
     markdown *m = n->more;
     if (!m) {
         if (!(m = n->more = calloc(1, sizeof *m))) abort();
-        m->pressed = -1;
+        m->pressed = m->want = -1;
     }
     unsigned sum = sum_of(text ? text : "");
     if (sum != m->sum) m->sum = sum, parse(m, text ? text : ""), n->scroll = 0, u->dirty = true;
     n->cursor = m->on_link && u->hot == n ? UI_HAND : UI_IBEAM;
     return u->im.kind == EV_PART && u->im.what == n;
+}
+/* "Getting started" and "#getting-started", as a link in the text says it, both become "getting-started". */
+static WCHAR *short_of(const WCHAR *s, int n) {
+    WCHAR *b = malloc(((size_t)n + 1) * sizeof *b), *o = b;
+    if (!b) abort();
+    for (; n--; s++)
+        if (word_char(*s) || *s == '_') *o++ = *s;
+        else if (*s == ' ' || *s == '-') *o++ = '-';
+    *o = 0;
+    return b;
+}
+bool im_show_heading(ui *u, const char *heading) {
+    ui_w *w = u->im.last;
+    if (!w || w->kind != &markdown_kind) return false;
+    markdown *m = of(w);
+    int n = MultiByteToWideChar(CP_UTF8, 0, heading, -1, NULL, 0), found = -1, close = -1;
+    WCHAR *want = malloc(((size_t)n + 1) * sizeof *want);
+    if (!want) abort();
+    want[0] = 0;
+    MultiByteToWideChar(CP_UTF8, 0, heading, -1, want, n);
+    WCHAR *want_short = short_of(want, (int)wcslen(want));
+    for (int i = 0; i < m->nblocks && found < 0; i++) {
+        const block *b = &m->blocks[i];
+        if (b->kind < B_H1 || b->kind > B_H3) continue;
+        if (CompareStringOrdinal(m->text + b->at, b->n, want, -1, TRUE) == CSTR_EQUAL) found = b->at;
+        WCHAR *s = short_of(m->text + b->at, b->n);
+        if (close < 0 && s[0] && CompareStringOrdinal(s, -1, want_short, -1, TRUE) == CSTR_EQUAL) close = b->at;
+        free(s);
+    }
+    free(want), free(want_short);
+    if (found < 0) found = close;
+    if (found < 0) return false;
+    return m->want = found, m->want_top = u->dirty = true;
+}
+void im_show_byte(ui *u, size_t at) {
+    ui_w *w = u->im.last;
+    if (!w || w->kind != &markdown_kind || !of(w)->nmarks) return;
+    markdown *m = of(w);
+    int i = 0;
+    while (i + 2 < m->nmarks && m->marks[i + 1].byte <= at) i++;
+    const mark *a = &m->marks[i], *b = i + 1 < m->nmarks ? a + 1 : a; /* its line, and as far into it as in the app's text */
+    double in = b->byte > a->byte ? clampd((double)(at - a->byte) / (double)(b->byte - a->byte), 0, 1) : 0;
+    m->want = a->at + (int)(in * (double)(b->at - a->at)), m->want_top = false, u->dirty = true;
 }
 const char *im_link(ui *u) {
     const ui_w *n = u->im.last;

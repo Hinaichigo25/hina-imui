@@ -18,6 +18,7 @@ static const ui_kind toggle = {.draw = draw_toggle, .click = ui_w_flip, .key = u
 static ui_w *add(ui *u, const ui_kind *kind, im_pos pos, const char *icon, const char *tip, const void *var, bool *now) {
     const char *words = u->im.words && *u->im.words ? u->im.words : NULL;
     float size = u->th.button;
+    u->im.words = NULL; /* taken */
     ui_w *n = ui_w_get(u, kind, pos, size + (words ? ceilf(ui_text_width(u, words)) + 8 : 0), size, var, icon, now);
     ui_set_str(u, n->icon, sizeof n->icon, icon);
     ui_set_str(u, n->text, sizeof n->text, tip);

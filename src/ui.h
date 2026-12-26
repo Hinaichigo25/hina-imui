@@ -83,6 +83,7 @@ bool ui_save_layout(ui *u);
 bool ui_save_theme(ui *u);
 void ui_set_locked(ui *u, bool locked);
 void ui_changed(ui *u); /* something visible changed: redraw */
+float ui_scale(const ui *u); /* the display's: device pixels for each logical one, 1.5 at 150%. To make a picture as sharp as the screen */
 void ui_set_title(ui *u, const char *title); /* also gives the app its own title bar, border and window buttons */
 int ui_run(ui *u);
 
@@ -105,7 +106,8 @@ void *ui_window(const ui *u);                        /* its HWND, for what only 
                                                       * ui_run shows it after the first frame, and undoes a ShowWindow before that */
 
 /* ---- for tests and pictures of the app ---- */
-/* Draws one frame into a PNG without a window. */
+/* Draws one frame into a PNG without a window. path NULL: draws it all the same and keeps nothing, to measure how long
+ * that takes, or for a test: im_custom's and im_canvas's draw functions run here, and not in ui_tick. */
 bool ui_shot(ui *u, const char *path, int device_w, int device_h, float scale);
 /* Opens the window, scrolls the longest list for n frames without vsync; milliseconds per frame. */
 bool ui_bench(ui *u, int n, double *avg, double *worst);
@@ -136,6 +138,12 @@ float ui_text_width(ui *u, const char *s);
 void ui_text_wrapped(ui *u, ui_rect r, const char *s, ui_rgb c); /* in lines as wide as r, from its top. Any length */
 float ui_text_height(ui *u, const char *s, float w);             /* of that: one row_height for each line */
 void ui_circle(ui *u, float cx, float cy, float radius, ui_rgb fill, ui_rgb line);
+void ui_ring(ui *u, float cx, float cy, float radius, float width, ui_rgb c); /* only the line */
+void ui_dashes(ui *u, float x0, float y0, float x1, float y1, float width, float dash, ui_rgb c); /* ui_rule in pieces, as far apart as they are long */
+typedef struct ui_point { float x, y; } ui_point;
+void ui_polygon(ui *u, const ui_point *p, int n, ui_rgb c);      /* filled, any shape */
+/* A line through these points, its ends and corners round, however thick. closed: back to the first one, as around ui_polygon. */
+void ui_lines(ui *u, const ui_point *p, int n, bool closed, float width, ui_rgb c);
 void ui_icon(ui *u, const char *name, ui_rect r);
 void ui_opacity(ui *u, float a); /* 0..1, for what this widget draws from here on */
 
@@ -144,7 +152,8 @@ typedef struct ui_picture ui_picture;
 ui_picture *ui_picture_new(ui *u);      /* ui_destroy frees those that are left */
 void ui_picture_free(ui_picture *p);
 /* Rows of blue, green, red, alpha bytes from the top left, colors not multiplied by alpha. Any size. The pixels stay yours
- * and are read while drawing: keep them until you set others or NULL. Before you change or free them, set NULL. */
+ * and are read while drawing: keep them until you set others or NULL. Before you change or free them, set NULL. This asks
+ * for another repaint, so not from a draw function: there it would never end. */
 void ui_picture_set(ui_picture *p, const uint8_t *bgra, int w, int h, bool alpha);
 typedef struct ui_pose {
     float cx, cy, zoom;                 /* where its center is, and the size of one of its pixels. zoom 0: fits in r */
@@ -164,7 +173,8 @@ bool ui_picture_file_size(ui *u, const char *path, int *w, int *h); /* false: it
 /* ---- input, what the OS window feeds in; tests call these directly ---- */
 enum { UI_SHIFT = 1, UI_CTRL = 2, UI_ALT = 4,
        UI_REPEAT = 8, /* the key is being held down. In im_key: that counts too */
-       UI_ANY = 16 }; /* only in im_key: Shift and Ctrl may be held as well. Alt never: Alt+F4 is not F4 */
+       UI_ANY = 16,   /* only in im_key: Shift and Ctrl may be held as well. Alt never: Alt+F4 is not F4 */
+       UI_FIRST = 32 }; /* only in im_key: also while a terminal, or a canvas with im_canvas_keys, has the keyboard */
 /* Keys have the numbers of Windows' VK_ names, and letters and digits are just 'A' and '1'. */
 enum { UI_KEY_BACKSPACE = 8, UI_KEY_TAB = 9, UI_KEY_ENTER = 13, UI_KEY_ESCAPE = 27, UI_KEY_SPACE = 32, UI_KEY_PAGE_UP, UI_KEY_PAGE_DOWN,
        UI_KEY_END, UI_KEY_HOME, UI_KEY_LEFT, UI_KEY_UP, UI_KEY_RIGHT, UI_KEY_DOWN, UI_KEY_DELETE = 46, UI_KEY_F1 = 112 /* + 1: F2 */ };
@@ -183,7 +193,8 @@ bool ui_key(ui *u, int vk, int mods);
 void ui_type(ui *u, const wchar_t *s);               /* committed text */
 bool ui_close(ui *u);                                /* the window's close button. False: the app was asked, and decides */
 void ui_compose(ui *u, const wchar_t *s, int caret); /* unfinished IME text, "" to end */
-void ui_tick(ui *u, double seconds);                 /* caret, tooltips, scrolling, file watching */
+void ui_tick(ui *u, double seconds);                 /* caret, tooltips, scrolling, file watching. After im_wake it runs a frame
+                                                      * once more than 0.1 s have gone by: in a test, tick 0.2 */
 ui_rect ui_where(const ui_w *w);                     /* position inside the main window */
 double ui_value(const ui_w *w);                      /* what it shows: number, choice, row, 0 or 1 */
 size_t ui_get_text(const ui_w *w, char *buf, size_t cap); /* returns the bytes put in buf: a long text is cut */

@@ -98,6 +98,7 @@ CALL(HRESULT, IDWriteTextLayout_SetFontSize, 35, (IDWriteTextLayout *self, FLOAT
 CALL(HRESULT, IDWriteTextLayout_SetUnderline, 36, (IDWriteTextLayout *self, BOOL on, DWRITE_TEXT_RANGE where), (self, on, where))
 CALL(HRESULT, IDWriteTextLayout_HitTestTextRange, 66, (IDWriteTextLayout *self, UINT32 at, UINT32 length, FLOAT x, FLOAT y,
       DWRITE_HIT_TEST_METRICS *out, UINT32 room, UINT32 *count), (self, at, length, x, y, out, room, count))
+CALL(HRESULT, IDWriteTextLayout_SetMaxWidth, 28, (IDWriteTextLayout *self, FLOAT w), (self, w))
 CALL(HRESULT, IDWriteTextLayout_GetMetrics, 60, (IDWriteTextLayout *self, DWRITE_TEXT_METRICS *out), (self, out))
 CALL(HRESULT, IDWriteTextLayout_HitTestPoint, 64, (IDWriteTextLayout *self, FLOAT x, FLOAT y, BOOL *trailing, BOOL *inside,
       DWRITE_HIT_TEST_METRICS *out), (self, x, y, trailing, inside, out))
@@ -106,6 +107,8 @@ CALL(HRESULT, IDWriteTextLayout_HitTestTextPosition, 65, (IDWriteTextLayout *sel
 
 /* ---- Direct2D ---- */
 CALL(HRESULT, d2_CreatePathGeometry, 10, (ID2D1Factory *self, ID2D1PathGeometry **out), (self, out))
+CALL(HRESULT, d2_CreateStrokeStyle, 11, (ID2D1Factory *self, const D2D1_STROKE_STYLE_PROPERTIES *how, const FLOAT *dashes,
+      UINT32 n, ID2D1StrokeStyle **out), (self, how, dashes, n, out))
 CALL(HRESULT, d2_CreateWicBitmapRenderTarget, 13, (ID2D1Factory *self, IWICBitmap *bitmap,
       const D2D1_RENDER_TARGET_PROPERTIES *how, ID2D1RenderTarget **out), (self, bitmap, how, out))
 CALL(HRESULT, d2_CreateHwndRenderTarget, 14, (ID2D1Factory *self, const D2D1_RENDER_TARGET_PROPERTIES *how,

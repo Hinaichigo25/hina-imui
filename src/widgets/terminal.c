@@ -24,6 +24,7 @@ struct im_term {
     /* the view */
     int back;                  /* how many lines up from the newest it shows */
     bool selected, selecting;
+    bool news;                 /* the program wrote something im_term_news has not told yet */
     int from_line, from_col, to_line, to_col; /* the selection, lines as term_line counts them */
     float cw, ch;              /* a cell, in logical pixels */
 };
@@ -70,7 +71,7 @@ static im_term *term_open(ui *u, int cols, int rows) {
     return t;
 }
 im_term *ui_term_open(ui *u, int cols, int rows) { return term_open(u, cols, rows); } /* for tests: a screen without a program */
-void ui_term_feed(im_term *t, const char *bytes) { term_feed(t->screen, bytes, strlen(bytes)), t->u->dirty = true; }
+void ui_term_feed(im_term *t, const char *bytes) { term_feed(t->screen, bytes, strlen(bytes)), t->news = t->u->dirty = true; }
 const term *ui_term_screen(const im_term *t) { return t->screen; }
 const char *ui_term_sent(im_term *t) { /* what went to the program since the last call */
     static char b[1024];
@@ -131,7 +132,7 @@ void im_term_stop(im_term *t) {
 void ui_terms_read(ui *u) {
     for (im_term *t = u->terms; t; t = t->next) {
         EnterCriticalSection(&t->lock);
-        if (t->ngot) term_feed(t->screen, t->got, t->ngot), t->ngot = 0, u->dirty = true;
+        if (t->ngot) term_feed(t->screen, t->got, t->ngot), t->ngot = 0, t->news = u->dirty = true;
         LeaveCriticalSection(&t->lock);
     }
 }
@@ -154,6 +155,10 @@ bool im_term_running(im_term *t, int *exit_code) {
     return !over;
 }
 const char *im_term_title(im_term *t) { return t->screen->title; }
+bool im_term_news(im_term *t) {
+    bool was = t->news;
+    return t->news = false, was;
+}
 
 /* ---- the keyboard ---- */
 static void key(im_term *t, int vk, int mods) {

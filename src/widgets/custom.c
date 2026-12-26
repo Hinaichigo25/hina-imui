@@ -35,7 +35,7 @@ bool im_canvas(ui *u, im_pos pos, float w, float h, ui_draw_fn draw, void *ud, i
     now = m->kind == EV_MOUSE && m->what == n;
     ui_rect r = ui_w_rect(n);
     *out = (im_mouse){.x = u->mx - r.x, .y = u->my - r.y, .over = u->hot == n, .held = u->capture == n,
-                      .panning = u->pan == n && u->pan_moved, .mods = u->mods};
+                      .panning = u->pan == n && u->pan_moved, .mods = u->mods, .w = r.w, .h = r.h};
     if (!now) return false;
     switch (m->mouse) {
     case MOUSE_DOWN: out->pressed = true; break;

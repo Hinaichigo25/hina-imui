@@ -36,6 +36,12 @@ void im_tray(ui *u, const char *tip) {
     u->im.menu = &s->menu, u->im.in = 0;
 }
 bool im_tray_clicked(ui *u) { return ui_told(u, "tray", NULL); }
+bool ui_shell_hidden(const ui *u) { return u->shell && u->shell->show < 0; }
+static void front(ui *u, HWND h) {
+    if (u->start_max && !IsWindowVisible(h)) ShowWindow(h, SW_SHOWMAXIMIZED); /* it began hidden, and ui_set_place wants it so */
+    u->start_max = false;
+    ui_window_front(h);
+}
 void im_window_show(ui *u, bool show) { shell(u)->show = show ? 1 : -1; }
 void im_notify(ui *u, const char *title, const char *text) {
     struct ui_shell *s = shell(u);
@@ -112,7 +118,7 @@ void ui_shell_follow(ui *u) {
     }
     s->note_new = false;
     if (s->show < 0) ShowWindow(u->hwnd, SW_HIDE);
-    if (s->show > 0) ui_window_front(u->hwnd);
+    if (s->show > 0) front(u, u->hwnd);
     s->show = 0;
 }
 void ui_window_front(HWND h) {
@@ -140,7 +146,7 @@ bool ui_shell_proc(ui *u, HWND h, UINT m, WPARAM wp, LPARAM lp, LRESULT *out) {
         size_t n = c->cbData < sizeof text ? c->cbData : sizeof text - 1;
         if (n) memcpy(text, c->lpData, n);
         text[n] = 0;
-        ui_window_front(h);
+        front(u, h);
         ui_tell(u, "second start", text);
         return *out = 1, true;
     }

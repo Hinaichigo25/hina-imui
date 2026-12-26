@@ -89,6 +89,7 @@ void ui_destroy(ui *u) {
 }
 ui_theme *ui_get_theme(ui *u) { return &u->th; }
 void ui_changed(ui *u) { u->dirty = true; }
+float ui_scale(const ui *u) { return u->scale; }
 void ui_set_locked(ui *u, bool locked) { u->locked = locked; }
 void ui_set_title(ui *u, const char *title) { if (ui_copy(u->title, sizeof u->title, title)) u->retitle = u->dirty = true; }
 void ui_set_taskbar_title(ui *u, const char *title) { if (ui_copy(u->taskbar, sizeof u->taskbar, title ? title : "")) u->retitle = true; }
@@ -565,6 +566,12 @@ static void place(ui_panel *p, ui_rect r) {
     p->base.x += r.x - c.x, p->base.y += r.y - c.y, p->base.w += r.w - c.w;
     if (!p->collapsed) p->base.h += r.h - c.h;
 }
+void ui_panel_put(ui_panel *p, ui_rect r) {
+    ui_rect was = p->base, c = ui_panel_rect(p);
+    p->loose = false;
+    place(p, (ui_rect){r.x, r.y, r.w > 0 ? r.w : c.w, r.h > 0 ? r.h : c.h});
+    if (was.x != p->base.x || was.y != p->base.y || was.w != p->base.w || was.h != p->base.h) p->u->dirty = true;
+}
 static void smallest(const ui_panel *p, float *mw, float *mh) { /* keeps every widget reachable */
     *mw = 120, *mh = p->u->th.title_height + 24;
     for (const ui_w *w = p->first; w; w = w->next) {
@@ -757,13 +764,14 @@ void ui_mouse_down(ui *u, float x, float y, int clicks, int mods) {
         return;
     }
     if (w->canvas) { /* the keyboard stays with the app's shortcuts, unless this one asked for it */
-        focus_on(u, w->keys ? w : NULL, false);
+        if (!w->no_focus) focus_on(u, w->keys ? w : NULL, false);
         u->active = p;
         if (clicks != 2) u->capture = u->hot = w, u->drag_x = x, u->drag_y = y;
         ui_mouse_event(w, clicks == 2 ? MOUSE_DOUBLE : MOUSE_DOWN, 0, 0);
         return;
     }
-    focus_on(u, w, false);
+    if (w->kind->leaves || w->no_focus) u->active = p;
+    else focus_on(u, w, false);
     u->capture = u->hot = w, u->part = 0, u->repeat_t = -0.35;
     if (w->kind->press) w->kind->press(u, w, x, y, clicks, mods);
     u->dirty = true;
@@ -796,7 +804,7 @@ void ui_mouse_right(ui *u, float x, float y) {
     ui_w *w = u->hot;
     if (!w || !w->enabled || (!w->menu && !w->canvas)) return;
     if (!(w->p->flags & UI_NO_TITLE)) raise_panel(u, w->p);
-    focus_on(u, w->canvas ? NULL : w, false);
+    if (!w->kind->leaves && !w->no_focus) focus_on(u, w->canvas ? NULL : w, false);
     if (w->canvas) ui_mouse_event(w, MOUSE_RIGHT, 0, 0); /* a frame first, so the menu can suit what was clicked */
     if (w->kind->right && !w->kind->right(u, w, x, y)) return;
     if (w->hidden || !w->menu || !w->menu->n || (ui_modal(u) && ui_modal(u) != w->p)) return;
@@ -841,7 +849,7 @@ void ui_wheel(ui *u, float notches) {
         if (u->over->kind->wheel) u->over->kind->wheel(u, u->over, notches);
         return;
     }
-    if (w && w->enabled && (w->canvas || w->kind->wheel)) {
+    if (w && w->enabled && !w->no_wheel && (w->canvas || w->kind->wheel)) {
         if (w->canvas) ui_mouse_event(w, MOUSE_WHEEL, 0, notches);
         if (w->kind->wheel) w->kind->wheel(u, w, notches);
         return;
@@ -920,7 +928,10 @@ bool ui_key(ui *u, int vk, int mods) {
         if (vk == VK_ESCAPE || vk == VK_TAB) return u->over = NULL, true;
         return u->over->kind->key(u, u->over, vk, mods), true;
     }
-    if (u->focus && u->focus->keys && u->focus->enabled && !windows) return ui_keys_event(u->focus, vk, mods, NULL), true;
+    if (u->focus && u->focus->keys && u->focus->enabled && !windows) {
+        if (ui_first(u, vk, mods) && ui_shortcut(u, vk, mods)) return true;
+        return ui_keys_event(u->focus, vk, mods, NULL), true;
+    }
     if (ui_shortcut(u, vk, mods)) return true;
     if (mods & UI_ALT && !(mods & UI_CTRL)) return false; /* Windows' own: Alt+F4, Alt+Space */
     if (vk == VK_F10 && !(mods & UI_SHIFT) && u->nmenus && !u->full && !ui_modal(u)) {
@@ -932,7 +943,10 @@ bool ui_key(ui *u, int vk, int mods) {
     ui_w *w = u->focus;
     if (vk == VK_TAB && !(w && (w->comp || w->editing))) return tab(u, mods & UI_SHIFT ? -1 : 1), true; /* in a table's cell, Tab goes to the next cell */
     if (!w || !w->enabled) return false;
-    if (ui_types(w)) return w->kind->key(u, w, vk, mods);
+    if (ui_types(w)) {
+        if (w->kind->key(u, w, vk, mods)) return true;
+        return vk == VK_TAB && (tab(u, mods & UI_SHIFT ? -1 : 1), true); /* one that is done with its typing */
+    }
     if (w->menu && w->menu->n && (vk == VK_APPS || (vk == VK_F10 && mods & UI_SHIFT))) {
         ui_rect r = ui_w_rect(w);
         if (w->kind->menu_at && !w->kind->menu_at(w, &r)) return true;
@@ -1012,18 +1026,17 @@ void ui_tick(ui *u, double s) {
         ui_themes_look(u);
         if (ui_file_changed(&u->wlayout)) ui_layout_load(u, NULL), u->dirty = true;
         /* a folder's own time misses edits inside a file, so check every icon in use */
-        static FILETIME seen[64];
         bool stale = ui_file_changed(&u->wicons);
         for (int i = 0; i < u->nicons; i++) {
             char p[PATH_CAP + 64];
             FILETIME t;
             snprintf(p, sizeof p, "%s/%s.svg", u->icon_dir, u->icons[i]->name);
             if (!ui_file_time(p, &t)) continue;
-            if (seen[i].dwLowDateTime && CompareFileTime(&seen[i], &t)) stale = true;
-            seen[i] = t;
+            FILETIME *seen = &u->icons[i]->seen;
+            if (seen->dwLowDateTime && CompareFileTime(seen, &t)) stale = true;
+            *seen = t;
         }
         if (stale) {
-            memset(seen, 0, sizeof seen);
             ui_icons_free(u);
             u->dirty = true;
         }

@@ -1,6 +1,6 @@
 # hina-imui: an immediate-mode UI library for Windows desktop apps. See README.md for how a project uses it.
 cmake_minimum_required(VERSION 3.21)
-project(hina_imui VERSION 0.5.6 LANGUAGES C)
+project(hina_imui VERSION 0.5.7 LANGUAGES C)
 
 option(HINA_IMUI_BUILD_DEMO "Build the widget demo" ${PROJECT_IS_TOP_LEVEL})
 option(HINA_IMUI_BUILD_TESTS "Build the tests" ${PROJECT_IS_TOP_LEVEL})
@@ -11,7 +11,7 @@ add_library(hina_imui STATIC
     src/im.h src/ui.h src/ui_int.h src/direct_c.h
     src/im.c src/ui.c src/ui_dialog.c src/ui_shell.c src/ui_draw.c src/ui_pic.c src/ui_theme.c src/ui_win.c
     src/widgets/widget.h src/widgets/list.h
-    src/widgets/button.c src/widgets/checkbox.c src/widgets/choice.c src/widgets/common.c src/widgets/custom.c
+    src/widgets/button.c src/widgets/checkbox.c src/widgets/chips.c src/widgets/choice.c src/widgets/common.c src/widgets/custom.c
     src/widgets/dropdown.c src/widgets/knob.c src/widgets/label.c src/widgets/list.c src/widgets/meter.c
     src/widgets/markdown.c src/widgets/number.c src/widgets/picture.c src/widgets/progress.c src/widgets/range.c src/widgets/rating.c src/widgets/slider.c
     src/widgets/chart.c src/widgets/confirm.c src/widgets/date.c src/widgets/splitter.c src/widgets/table.c src/widgets/tabs.c src/widgets/terminal.c src/ui_term.c src/widgets/tags.c src/widgets/textbox.c src/widgets/tree.c

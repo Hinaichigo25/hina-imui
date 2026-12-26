@@ -11,7 +11,8 @@ typedef struct chart {
     const float *values;       /* bars: one for each of `count`, */
     float target;              /* and the line they are measured against. 0: none */
     const char *const *labels; /* below it: one for each of `count`, or NULL */
-    int count;                 /* places from left to right */
+    int count;                 /* places from left to right, */
+    const double *x;           /* and where each is. NULL: the same distance apart */
     bool bars;
     double lo, hi, step;       /* the numbers at the left */
     unsigned sum;              /* of everything shown, to see when it is not the same any more */
@@ -59,13 +60,22 @@ static ui_rect plot(ui *u, const ui_w *w) { /* inside the numbers, the names and
 }
 static float x_of(const chart *c, ui_rect p, int i) {
     if (c->bars) return p.x + p.w * ((float)i + 0.5f) / (float)c->count;
-    return c->count < 2 ? p.x + p.w / 2 : p.x + p.w * (float)i / (float)(c->count - 1);
+    if (c->count < 2) return p.x + p.w / 2;
+    if (!c->x) return p.x + p.w * (float)i / (float)(c->count - 1);
+    double from = c->x[0], all = c->x[c->count - 1] - from;
+    return all > 0 ? p.x + p.w * (float)clampd((c->x[i] - from) / all, 0, 1) : p.x + p.w / 2;
 }
 static float y_of(const chart *c, ui_rect p, double v) { return p.y + p.h * (float)(1 - (v - c->lo) / (c->hi - c->lo)); }
 static int place_at(ui *u, const ui_w *w, float x, float y) { /* which of its places the mouse is at, or -1 */
     const chart *c = of(w);
     ui_rect p = plot(u, w);
     if (!c->count || x < p.x - 6 || x > p.x + p.w + 6 || y < p.y - 6 || y > p.y + p.h + 6) return -1;
+    if (c->x) { /* the nearest */
+        int best = 0;
+        for (int i = 1; i < c->count; i++)
+            if (fabsf(x_of(c, p, i) - x) < fabsf(x_of(c, p, best) - x)) best = i;
+        return best;
+    }
     float f = (x - p.x) / p.w;
     int i = c->bars ? (int)floorf(f * (float)c->count) : (int)floorf(f * (float)(c->count - 1) + 0.5f);
     return i < 0 ? 0 : i >= c->count ? c->count - 1 : i;
@@ -98,6 +108,13 @@ static void box(ui *u, const ui_w *w, ui_rect p, int at) { /* the values there, 
     ui_frame(u, b, C(u, UI_edge));
     for (int i = 0; i < n; i++) ui_text(u, (ui_rect){b.x + 8, b.y + 3 + (float)i * rh, wide, rh}, line[i], ink[i], UI_LEFT);
 }
+static float label(ui *u, const chart *c, ui_rect r, ui_rect p, int i, int at, float from, float to) { /* where it ends. Not drawn when it does not fit */
+    const char *s = c->labels[i] ? c->labels[i] : "";
+    float w = ui_text_width(u, s), x = fmaxf(r.x + 2, fminf(x_of(c, p, i) - w / 2, r.x + r.w - w - 4));
+    if (x < from || x + w > to) return from;
+    ui_text(u, (ui_rect){x - 2, p.y + p.h + 2, w + 4, 18}, s, C(u, i == at ? UI_text : UI_text_dim), UI_CENTER);
+    return x + w + 12;
+}
 static void draw(ui *u, ui_w *w, const ui_look *l) {
     const chart *c = of(w);
     ui_rect r = l->r, p = plot(u, w);
@@ -110,7 +127,13 @@ static void draw(ui *u, ui_w *w, const ui_look *l) {
         number(t, sizeof t, v);
         ui_text(u, (ui_rect){r.x, y - 9, p.x - r.x - 6, 18}, t, C(u, UI_text_dim), UI_RIGHT);
     }
-    if (c->labels && c->count) { /* as many labels as fit, the first and the last among them */
+    if (c->labels && c->count && c->x) { /* the first and the last, and between them those that have room */
+        int last = c->count - 1;
+        float from = label(u, c, r, p, 0, at, -1e6f, 1e6f);
+        float to = last ? fminf(x_of(c, p, last), r.x + r.w - 4) - ui_text_width(u, c->labels[last] ? c->labels[last] : "") - 12 : 0;
+        for (int i = 1; i < last; i++) from = label(u, c, r, p, i, at, from, to);
+        if (last) label(u, c, r, p, last, at, from, 1e6f);
+    } else if (c->labels && c->count) { /* as many labels as fit, the first and the last among them */
         float widest = 0;
         for (int i = 0; i < c->count; i++) widest = fmaxf(widest, ui_text_width(u, c->labels[i] ? c->labels[i] : ""));
         int every = (int)ceilf((widest + 12) * (float)c->count / fmaxf(1, p.w));
@@ -175,6 +198,7 @@ static unsigned mixed(unsigned h, const void *p, size_t n) {
 static unsigned sum_of(const chart *c) {
     unsigned h = mixed(2166136261u, &c->count, sizeof c->count);
     h = mixed(h, &c->target, sizeof c->target), h = mixed(h, &c->labels, sizeof c->labels);
+    if (c->x) h = mixed(h, c->x, (size_t)c->count * sizeof *c->x);
     if (c->bars) return mixed(h, c->values, (size_t)c->count * sizeof *c->values);
     for (int k = 0; k < c->n; k++) h = mixed(h, c->s[k].values, (size_t)c->s[k].n * sizeof(float)), h = mixed(h, &c->s[k].color, sizeof c->s[k].color);
     return h | 1;
@@ -192,7 +216,10 @@ static int chart_of(ui *u, im_pos pos, float w, float h, const void *var, const 
     return u->hot == n && !u->capture && !im_menu_open(u) ? place_at(u, n, u->mx, u->my) : -1;
 }
 int im_line_chart(ui *u, im_pos pos, float w, float h, const im_series *series, int n, const char *const *labels) {
-    chart c = {.n = n < SERIES ? n : SERIES, .labels = labels};
+    return im_line_chart_x(u, pos, w, h, series, n, NULL, labels);
+}
+int im_line_chart_x(ui *u, im_pos pos, float w, float h, const im_series *series, int n, const double *x, const char *const *labels) {
+    chart c = {.n = n < SERIES ? n : SERIES, .labels = labels, .x = x};
     for (int k = 0; k < c.n; k++) c.s[k] = series[k], c.count = series[k].n > c.count ? series[k].n : c.count;
     return chart_of(u, pos, w, h, c.n ? series[0].values : NULL, &c);
 }

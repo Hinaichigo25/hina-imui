@@ -2,6 +2,40 @@
 
 The middle number goes up when an app may have to change its code, the last one when it does not.
 
+## 0.5.7
+
+New widgets and pieces:
+
+- `im_chips`: short texts in boxes that flow over several lines, to click, select or take away.
+- `im_number` can be typed into: click the number, or just type a digit.
+- `im_markdown` draws tables. `im_show_heading` and `im_show_byte` scroll it to a place.
+- `im_line_chart_x`: a line chart whose places are not the same distance apart.
+- `im_pick_save` asks where to save, and `im_pick_files` for several files.
+- `ui_polygon`, `ui_lines`, `ui_ring` and `ui_dashes` for drawing, and `ui_scale`.
+
+Keyboard and mouse:
+
+- A click on a splitter leaves the keyboard where it was: Tab still reaches it. `im_splitter_done` is true once when the user
+  let go of it.
+- `im_free_arrows`: Up and Down are not for this text box. `im_no_focus`: a click on this widget does not take the keyboard.
+  `im_no_wheel`: the wheel is for the panel around it.
+- `UI_FIRST` lets `im_key` have a key before a terminal gets it.
+- `im_confirm_final`: like `im_confirm`, but Enter does not say yes.
+
+Panels and windows:
+
+- `im_move` moves a panel once, `im_pad` changes the room around its widgets, and `im_room` says how much they have.
+- `im_dialog` takes a new width and height when it opens again.
+- `im_window_show(u, false)` in the first frame: the window never appears until it is shown.
+- `im_term_news`: the program in a terminal wrote something.
+- A table's cell can be `fixed` and have a `color`. `im_mouse` has the widget's size. `im_row_buttons_width`.
+- There is no limit of 64 icons any more: those after the 64th were not drawn.
+
+For testing and finding mistakes:
+
+- `im_find`, `im_row_button_where`, `im_run_later`, `im_asking` and `im_answer`, and `ui_shot` without a file.
+- A library built for debugging reports an `im_button_text` that no button took.
+
 ## 0.5.6
 
 - `im_jobs_wait`: how long a closed window waits for jobs that do not stop. After that `im_run` returns and

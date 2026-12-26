@@ -19,6 +19,28 @@ static void forget(ui *u, ui_w *w) {
     if (u->over == w) u->over = NULL;
 }
 static void panel_end(ui *u);
+/* im_button_text goes before its button. After it, the text would silently end up on the next one, or on none. */
+static void words_lost(ui *u) {
+    struct im *m = &u->im;
+    if (!m->words) return;
+    m->words = NULL;
+    if (!m->words_are[0]) return; /* "": no text, on purpose */
+    m->lost++;
+#ifndef NDEBUG
+    static unsigned told[8]; /* once for each text, not in every frame */
+    static int n;
+    unsigned h = 5381;
+    char say[256];
+    for (const char *s = m->words_are; *s; s++) h = h * 33 ^ (unsigned char)*s;
+    for (int i = 0; i < n; i++)
+        if (told[i] == h) return;
+    if (n == 8) return;
+    told[n++] = h;
+    snprintf(say, sizeof say, "im.h: no button took im_button_text(\"%s\"): call it right before im_icon_button or im_toggle\n", m->words_are);
+    fputs(say, stderr), fflush(stderr);
+    OutputDebugStringA(say);
+#endif
+}
 static void center_dialogs(ui *u) {
     ui_rect b = ui_body(u);
     float g = u->th.grid, title = u->th.title_height;
@@ -42,9 +64,9 @@ static double passed(ui *u) {
 static void pass(ui *u, double seconds) {
     struct im *m = &u->im;
     m->busy = true, m->serial++, m->seconds = seconds;
-    m->keys = m->drops = m->follow = false;
+    m->keys = m->drops = m->follow = false, m->nfirst = 0;
     m->panel = NULL, m->last = NULL, m->menu = NULL, m->stick = 0, m->off = false, m->gap = 0, m->words = NULL;
-    m->at = m->opened = false, m->due = 0, m->in = 0;
+    m->at = m->move = m->opened = false, m->due = 0, m->in = 0;
     u->animate = false;
     m->fn(u, m->app);
     ui_confirm_frame(u);
@@ -173,6 +195,7 @@ void im_again_in(ui *u, double s) {
 /* ---- keys, files and the mouse ---- */
 static bool text_uses(const ui_w *w, int vk, int mods) {
     bool ctrl = mods & UI_CTRL && !(mods & UI_ALT);
+    if (w->free_arrows && (vk == VK_UP || vk == VK_DOWN)) return false;
     if (w->lines && (vk == VK_RETURN || vk == VK_PRIOR || vk == VK_NEXT)) return true;
     if ((vk >= VK_LEFT && vk <= VK_DOWN) || vk == VK_HOME || vk == VK_END || vk == VK_BACK || vk == VK_DELETE || vk == VK_TAB) return true;
     if (ctrl) return vk == 'A' || vk == 'C' || vk == 'V' || vk == 'X' || vk == 'Y' || vk == 'Z';
@@ -186,13 +209,26 @@ static bool shut_out(const ui *u) { /* a dialog is open, and this call is not in
     const ui_panel *d = ui_modal(u);
     return d && d != u->im.panel;
 }
+#define HELD (UI_SHIFT | UI_CTRL | UI_ALT)
+static bool fits(int mods, int held) { /* what im_key was asked for, what is held down */
+    int want = mods & HELD;
+    return mods & UI_ANY ? (held & want) == want && !((held ^ want) & UI_ALT) : (held & HELD) == want;
+}
+static bool takes_all(const ui *u) { return u->focus && u->focus->keys && u->focus->enabled; } /* a terminal has the keyboard */
+bool ui_first(const ui *u, int vk, int mods) {
+    for (int i = 0; i < u->im.nfirst; i++)
+        if (u->im.first[i].key == vk && fits(u->im.first[i].mods, mods)) return true;
+    return false;
+}
 bool im_key(ui *u, int key, int mods) {
     struct im *m = &u->im;
-    const int all = UI_SHIFT | UI_CTRL | UI_ALT;
-    int held = m->key_mods & all, want = mods & all;
+    int held = m->key_mods & HELD;
     m->keys = true;
-    if (m->kind != EV_KEY || m->key_taken || shut_out(u) || m->key != key || (mods & UI_ANY ? (held & want) != want || (held ^ want) & UI_ALT : held != want)) return false;
-    if (u->focus && u->focus->enabled && (ui_types(u->focus) ? text_uses(u->focus, key, held) : u->by_tab && widget_uses(key, held))) return false;
+    if (mods & UI_FIRST && m->nfirst < (int)(sizeof m->first / sizeof *m->first)) m->first[m->nfirst].key = key, m->first[m->nfirst++].mods = mods;
+    if (m->kind != EV_KEY || m->key_taken || shut_out(u) || m->key != key || !fits(mods, held)) return false;
+    if (takes_all(u)) {
+        if (!(mods & UI_FIRST)) return false;
+    } else if (u->focus && u->focus->enabled && (ui_types(u->focus) ? text_uses(u->focus, key, held) : u->by_tab && widget_uses(key, held))) return false;
     m->key_taken = true;
     return mods & UI_REPEAT || !(m->key_mods & UI_REPEAT); /* a held key is still not for the widgets */
 }
@@ -296,7 +332,7 @@ static ui_panel *find(ui *u, const char *id) {
         if (!strcmp(u->panels[i]->id, id)) return u->panels[i];
     return NULL;
 }
-#define PAD 12.0f /* around a panel's widgets */
+#define PAD 12.0f /* around a panel's widgets, without im_pad */
 #define GAP 6.0f  /* between them */
 static void line_end(ui *u) { /* a line's height is only known at its end: if it is new, another pass centers everything */
     struct im_flow *f = &u->im.flow;
@@ -310,11 +346,13 @@ static void fit(ui *u, float *design, float *now, float want) {
 }
 static void panel_end(ui *u) {
     ui_panel *p = u->im.panel;
+    float pad = u->im.pad;
+    words_lost(u);
     if (!p) return;
     line_end(u);
-    if (u->im.fit_w) fit(u, &p->dw, &p->base.w, fmaxf(u->im.flow.widest + PAD, ceilf(ui_text_width(u, p->title)) + 72));
-    if (u->im.fit_h) fit(u, &p->dh, &p->base.h, ui_title_h(p) + u->im.flow.bottom + PAD);
-    float content = p->scrolls == u->im.serial ? u->im.flow.bottom + PAD : 0;
+    if (u->im.fit_w) fit(u, &p->dw, &p->base.w, fmaxf(u->im.flow.widest + pad, ceilf(ui_text_width(u, p->title)) + 72));
+    if (u->im.fit_h) fit(u, &p->dh, &p->base.h, ui_title_h(p) + u->im.flow.bottom + pad);
+    float content = p->scrolls == u->im.serial ? u->im.flow.bottom + pad : 0;
     if (content != p->content) p->content = content, u->dirty = true;
     if (content > 0 && p->show) { /* im_show, now that the height of everything is known */
         float h = ui_panel_body(p).h, y = p->scroll;
@@ -341,12 +379,12 @@ static void place(ui *u, float *x, float *y, float *w, float *h, int *stick) {
         line_end(u);
         f->below_grow |= f->grow_y, f->grow_x = f->grow_y = false;
         f->exact = !flow, f->h = 0;
-        f->top = !flow ? *y : f->any ? f->bottom + GAP + m->gap : PAD + m->gap;
-        if (flow) *x = PAD, f->line++;
+        f->top = !flow ? *y : f->any ? f->bottom + GAP + m->gap : m->pad + m->gap;
+        if (flow) *x = m->pad, f->line++;
     } else *x = f->right + GAP + m->gap;
     bool fill_x = *w <= 0, fill_y = *h <= 0;
-    if (fill_x) *w = fmaxf(8, p->dw - PAD + *w - *x);
-    if (fill_y) *h = fmaxf(8, p->dh - ui_title_h(p) - PAD + *h - f->top);
+    if (fill_x) *w = fmaxf(8, p->dw - m->pad + *w - *x);
+    if (fill_y) *h = fmaxf(8, p->dh - ui_title_h(p) - m->pad + *h - f->top);
     if (!*stick) {
         *stick = fill_x ? UI_GROW_X : f->grow_x ? UI_STICK_RIGHT : 0;
         *stick |= fill_y ? UI_GROW_Y : f->below_grow ? UI_STICK_BOTTOM : 0;
@@ -365,15 +403,15 @@ float ui_real_width(ui *u, im_pos pos, float w) {
     const ui_panel *p = m->panel;
     bool fill = w <= 0;
     if (!p) return w;
-    if (fill) w = fmaxf(8, p->dw - PAD + w - (pos.x != IM_FIT ? pos.x : pos.y == 1 && m->flow.any ? m->flow.right + GAP + m->gap : PAD));
+    if (fill) w = fmaxf(8, p->dw - m->pad + w - (pos.x != IM_FIT ? pos.x : pos.y == 1 && m->flow.any ? m->flow.right + GAP + m->gap : m->pad));
     return (m->stick ? m->stick & UI_GROW_X : fill) ? fmaxf(8, w + ui_panel_rect(p).w - p->dw) : w;
 }
 
 bool im_panel(ui *u, const char *id, const char *title, float w, float h, int flags, ui_rgb accent) {
     panel_end(u);
     ui_panel *p = find(u, id);
-    bool at = u->im.at;
-    u->im.last = NULL, u->im.at = u->im.opened = false;
+    bool at = u->im.at, move = u->im.move;
+    u->im.last = NULL, u->im.at = u->im.move = u->im.opened = false;
     if (!p) {
         if (!(p = ui_panel_add(u, id, title, w, h, flags, accent))) return false;
         ui_layout_load(u, p);
@@ -386,18 +424,32 @@ bool im_panel(ui *u, const char *id, const char *title, float w, float h, int fl
         ui_rect r = u->im.where, b = p->base;
         p->loose = false, p->stick = 0;
         if (b.x != r.x || b.y != r.y || b.w != r.w || b.h != r.h) p->base = r, u->dirty = true;
-    }
+    } else if (move) ui_panel_put(p, u->im.where);
     if (!p->visible || p->collapsed) return false;
     p->ran = u->im.serial;
-    u->im.panel = p, u->im.fit_w = w <= 0, u->im.fit_h = h <= 0;
+    u->im.panel = p, u->im.pad = PAD, u->im.fit_w = w <= 0, u->im.fit_h = h <= 0;
     u->im.flow = (struct im_flow){.line = -1};
     return true;
 }
-void im_place(ui *u, ui_rect where) { u->im.at = true, u->im.where = where; }
+void im_place(ui *u, ui_rect where) { u->im.at = true, u->im.move = false, u->im.where = where; }
+void im_move(ui *u, ui_rect where) { u->im.move = true, u->im.at = false, u->im.where = where; }
+void im_pad(ui *u, float room) { u->im.pad = room; }
+ui_rect im_room(ui *u) {
+    const ui_panel *p = u->im.panel;
+    float pad = u->im.pad;
+    if (!p) return (ui_rect){0};
+    ui_rect b = ui_panel_body(p);
+    return (ui_rect){pad, pad, fmaxf(8, b.w - 2 * pad), fmaxf(8, b.h - 2 * pad)};
+}
+static void resize_dialog(float *design, float *now, float want) { /* for this opening; a size the user gave it stays */
+    if (want <= 0) return;
+    if (*now == *design) *now = want;
+    *design = want;
+}
 bool im_dialog(ui *u, const char *id, const char *title, float w, float h, int flags, ui_rgb accent, bool *open) {
     panel_end(u);
     ui_panel *p = find(u, id);
-    u->im.last = NULL, u->im.at = u->im.opened = false;
+    u->im.last = NULL, u->im.at = u->im.move = u->im.opened = false;
     bool first = !p || !p->asked;
     if (*open && !first && !p->visible) *open = false; /* its close button, or im_open */
     if (!*open) {
@@ -412,6 +464,7 @@ bool im_dialog(ui *u, const char *id, const char *title, float w, float h, int f
     }
     if (first) {
         p->asked = p->center = true, p->moved = p->gone = false;
+        resize_dialog(&p->dw, &p->base.w, w), resize_dialog(&p->dh, &p->base.h, h);
         if (p->flags & UI_MODAL) {
             ui_release(u);
             p->back = u->focus, p->back_tab = u->by_tab;
@@ -452,8 +505,21 @@ void im_open(ui *u, const char *id, bool open) {
 void im_stick(ui *u, int flags) { u->im.stick = flags; }
 void im_disabled(ui *u, bool disabled) { u->im.off = disabled; }
 void im_gap(ui *u, float extra) { u->im.gap = extra; }
-void im_button_text(ui *u, const char *text) { u->im.words = text; }
+void im_button_text(ui *u, const char *text) {
+    words_lost(u);
+    u->im.words = text;
+    ui_copy(u->im.words_are, sizeof u->im.words_are, text ? text : "");
+}
 ui_w *im_last(ui *u) { return u->im.last; }
+ui_w *im_find(ui *u, const char *panel, const void *var, const char *text) {
+    const ui_panel *p = find(u, panel);
+    for (ui_w *n = p && p->visible && !p->collapsed ? p->first : NULL; n; n = n->next) {
+        if (n->hidden || (var && n->var != var)) continue;
+        if (!text || !strcmp(n->text, text) || !strcmp(n->icon, text) || (n->para && !strcmp(n->para, text)) || (n->tipped && !strcmp(n->tip, text))) return n;
+    }
+    return NULL;
+}
+void im_run_later(ui *u) { ui_later_run(u); }
 
 bool im_fit(char *to, size_t cap, const char *text) { return cap && ui_copy(to, cap, text ? text : ""); }
 void ui_set_str(ui *u, char *to, size_t cap, const char *s) {
@@ -497,7 +563,7 @@ ui_w *ui_w_get(ui *u, const ui_kind *kind, im_pos pos, float w, float h, const v
         u->dirty = true;
     } else n->fresh = false;
     bool sure = n->key == key; /* another widget that now stands in its place must not get its click */
-    n->seen = m->serial, n->key = key;
+    n->seen = m->serial, n->key = key, n->var = var;
     SET(n->hidden, false);
     SET(n->enabled, !m->off);
     SET(n->stick, m->stick);
@@ -506,8 +572,9 @@ ui_w *ui_w_get(ui *u, const ui_kind *kind, im_pos pos, float w, float h, const v
     SET(n->r.w, w);
     SET(n->r.h, h);
     if (n->menu) n->menu->n = 0; /* im_popup fills it again */
-    n->tipped = false;
-    m->off = false, m->stick = 0, m->gap = 0, m->words = NULL, m->last = n, n->cursor = UI_ARROW;
+    n->tipped = n->no_focus = n->no_wheel = false;
+    words_lost(u);
+    m->off = false, m->stick = 0, m->gap = 0, m->last = n, n->cursor = UI_ARROW;
     *now = sure && m->kind == EV_CHANGE && m->what == n;
     return n;
 }
@@ -540,6 +607,9 @@ void ui_set_long(ui *u, char **to, const char *s) {
 }
 void im_focus(ui *u, int bytes) { ui_focus(u->im.last, bytes); }
 void im_focus_none(ui *u) { ui_focus_none(u); }
+void im_no_focus(ui *u) { u->im.last->no_focus = true; }
+void im_no_wheel(ui *u) { u->im.last->no_wheel = true; }
+void im_free_arrows(ui *u) { u->im.last->free_arrows = true; }
 void im_cursor(ui *u, int cursor) { u->im.last->cursor = cursor; }
 
 /* ---- after a widget: those for lists are in widgets/list.c ---- */

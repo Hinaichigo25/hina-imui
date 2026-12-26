@@ -199,7 +199,8 @@ CTEST_SUITE("splitters") {
         CHECK(SP.a.h == 100 && SP.b.y == 146 && SP.b.h == 294 && SP.a.w == 600);
         pull(u, 300, 143, 300, 193);
         CHECK_EQ_INT((int)SP.first, 150);
-        ui_key(u, VK_DOWN, 0);
+        CHECK(!u->focus); /* the mouse leaves the keyboard alone */
+        ui_key(u, VK_TAB, 0), ui_key(u, VK_DOWN, 0);
         CHECK_EQ_INT((int)SP.first, 162);
         ui_mouse_move(u, 300, 40 + SP.first + 3);
         CHECK_EQ_INT(ui_cursor(u), UI_SIZE_NS);
@@ -1486,6 +1487,521 @@ CTEST_SUITE("terminal") {
         CHECK(im_term_start(u, "no such program 12345.exe", NULL) == NULL);
         TT.t = im_term_start(u, NULL, NULL); /* the shell: left running, and ended by ui_destroy */
         CHECK(TT.t != NULL && im_term_running(TT.t, NULL));
+        ui_destroy(u);
+    }
+}
+
+/* ---- who gets the keyboard and the wheel ---- */
+static struct { char text[32]; double n, m; int up, first, plain, wheel, done; bool keys; float split; ui_w *box, *canvas, *num; im_mouse mouse; } KB;
+static void nothing(ui *u, ui_rect r, void *ud) { (void)u, (void)r, (void)ud; }
+FRAME(f_keyboard) {
+    UNUSED;
+    im_keys k;
+    ui_rect a, b;
+    if (im_key(u, '1', UI_CTRL | UI_FIRST)) KB.first++;
+    if (im_key(u, '2', UI_CTRL)) KB.plain++;
+    if (im_key(u, UI_KEY_UP, 0)) KB.up++;
+    im_splitter(u, "bar", (ui_rect){500, 40, 400, 300}, false, &KB.split, &a, &b);
+    KB.done += im_splitter_done(u);
+    if (!im_area(u, "p", (ui_rect){0, 40, 300, 200})) return;
+    im_scroll(u);
+    im_textbox(u, IM_BELOW, IM_FILL, KB.text, sizeof KB.text, "Text");
+    im_free_arrows(u);
+    KB.box = im_last(u);
+    if (im_canvas(u, IM_BELOW, IM_FILL, 60, nothing, NULL, &KB.mouse) && KB.mouse.wheel != 0) KB.wheel++;
+    KB.canvas = im_last(u);
+    if (KB.keys) im_canvas_keys(u, &k);
+    else im_no_focus(u), im_no_wheel(u);
+    im_number(u, IM_BELOW, 90, &KB.n, 0, 500, 5);
+    KB.num = im_last(u);
+    for (int i = 0; i < 12; i++) im_label(u, IM_BELOW, IM_FILL, UI_text, "Line");
+}
+static ui *keyboard(bool keys) {
+    ui *u = app();
+    memset(&KB, 0, sizeof KB);
+    KB.split = 100, KB.keys = keys, KB.n = 50;
+    im_start(u, f_keyboard, NULL);
+    return u;
+}
+CTEST_SUITE("the keyboard and the wheel go where the app wants") {
+    CTEST("a click on a canvas or a splitter leaves a text box its keyboard, and Up is the app's") {
+        ui *u = keyboard(false);
+        click_on(u, KB.box);
+        CHECK(u->focus == KB.box);
+        click_on(u, KB.canvas);
+        ui_rect c = ui_where(KB.canvas);
+        ui_mouse_right(u, c.x + 5, c.y + 5);
+        CHECK(u->focus == KB.box);
+        CHECK(KB.mouse.w == c.w && KB.mouse.h == 60);
+        pull(u, 603, 100, 640, 100);
+        CHECK(u->focus == KB.box && KB.split != 100);
+        ui_key(u, VK_UP, 0);
+        CHECK_EQ_INT(KB.up, 1);
+        ui_destroy(u);
+    }
+    CTEST("a splitter says once that the user let go") {
+        ui *u = keyboard(false);
+        ui_mouse_down(u, 603, 100, 1, 0), ui_mouse_move(u, 640, 100), ui_frame_now(u);
+        CHECK(KB.done == 0 && KB.split != 100);
+        ui_mouse_up(u, 640, 100), ui_frame_now(u), ui_frame_now(u);
+        CHECK_EQ_INT(KB.done, 1);
+        click(u, KB.split + 503, 100), ui_frame_now(u);
+        CHECK_EQ_INT(KB.done, 1); /* it did not move */
+        ui_destroy(u);
+    }
+    CTEST("the wheel over a canvas can be the panel's") {
+        ui *u = keyboard(false);
+        ui_rect c = ui_where(KB.canvas);
+        ui_mouse_move(u, c.x + 20, c.y + 20), ui_wheel(u, -1);
+        CHECK(KB.wheel == 0 && panel(u, "p")->scroll > 0);
+        ui_destroy(u);
+        u = keyboard(true);
+        ui_mouse_move(u, c.x + 20, c.y + 20), ui_wheel(u, -1);
+        CHECK(KB.wheel == 1 && panel(u, "p")->scroll == 0);
+        ui_destroy(u);
+    }
+    CTEST("a canvas with the keyboard gets every key but those with UI_FIRST") {
+        ui *u = keyboard(true);
+        ui_key(u, '2', UI_CTRL);
+        CHECK_EQ_INT(KB.plain, 1);
+        click_on(u, KB.canvas);
+        CHECK(u->focus == KB.canvas);
+        ui_key(u, '1', UI_CTRL), ui_key(u, '2', UI_CTRL), ui_key(u, '1', 0);
+        CHECK(KB.first == 1 && KB.plain == 1);
+        ui_destroy(u);
+    }
+}
+
+/* ---- typing a number ---- */
+static void click_number(ui *u) {
+    ui_rect r = ui_where(KB.num);
+    click(u, r.x + 20, r.y + r.h / 2);
+}
+CTEST_SUITE("typing a number") {
+    CTEST("a click or a digit starts it, Enter takes it, Esc does not") {
+        ui *u = keyboard(false);
+        click_number(u);
+        CHECK(KB.num->editing && KB.n == 50);
+        ui_key(u, 'A', UI_CTRL), ui_type(u, L"123.25");
+        CHECK(KB.n == 50);
+        CHECK(ui_shot(u, TMP("number.png"), 1000, 700, 1));
+        ui_key(u, VK_RETURN, 0);
+        CHECK(KB.n == 123.25 && !KB.num->editing && u->focus == KB.num);
+        ui_type(u, L"7"), ui_type(u, L"7"), ui_key(u, VK_RETURN, 0);
+        CHECK(KB.n == 77);
+        ui_type(u, L"9"), ui_key(u, VK_ESCAPE, 0);
+        CHECK(KB.n == 77 && !KB.num->editing);
+        ui_type(u, L"x");
+        CHECK(!KB.num->editing);
+        ui_destroy(u);
+    }
+    CTEST("it stays within its limits, and what is no number is not taken") {
+        ui *u = keyboard(false);
+        click_number(u), ui_key(u, 'A', UI_CTRL), ui_type(u, L"9999"), ui_key(u, VK_RETURN, 0);
+        CHECK(KB.n == 500);
+        click_number(u), ui_key(u, 'A', UI_CTRL), ui_type(u, L"many"), ui_key(u, VK_RETURN, 0);
+        CHECK(KB.n == 500);
+        ui_destroy(u);
+    }
+    CTEST("a click elsewhere, Tab, the arrows and the buttons take it too") {
+        ui *u = keyboard(false);
+        ui_rect r = ui_where(KB.num);
+        click_number(u), ui_key(u, 'A', UI_CTRL), ui_type(u, L"20"), click_on(u, KB.box), ui_frame_now(u);
+        CHECK(KB.n == 20 && !KB.num->editing && u->focus == KB.box);
+        click_number(u), ui_key(u, 'A', UI_CTRL), ui_type(u, L"30"), ui_key(u, VK_TAB, 0), ui_frame_now(u);
+        CHECK(KB.n == 30 && !KB.num->editing && u->focus != KB.num);
+        click_number(u), ui_key(u, 'A', UI_CTRL), ui_type(u, L"40"), ui_key(u, VK_UP, 0);
+        CHECK(KB.n == 45 && !KB.num->editing);
+        click_number(u), ui_key(u, 'A', UI_CTRL), ui_type(u, L"60"), click(u, r.x + r.w - 8, r.y + 4);
+        CHECK(KB.n == 65 && !KB.num->editing);
+        ui_destroy(u);
+    }
+}
+
+/* ---- chips ---- */
+static struct { im_chip v[6]; int n, hit, at, menu; bool crosses; ui_w *w; } CH;
+FRAME(f_chips) {
+    UNUSED;
+    if (!im_panel(u, "p", "Filters", 220, 0, 0, 0)) return;
+    int i = im_chips(u, IM_BELOW, IM_FILL, CH.v, CH.n, CH.crosses);
+    if (i >= 0) CH.hit = i;
+    if (CH.n) CH.w = im_last(u), CH.at = im_chip_at(u);
+    if (!CH.n) return;
+    im_popup(u);
+    int which = im_chip_at(u);
+    if (which >= 0 && im_item(u, which == 1 ? "Remove the station" : "Remove", NULL)) CH.menu = which;
+}
+static ui *chipped(void) {
+    ui *u = app();
+    memset(&CH, 0, sizeof CH);
+    const im_chip v[] = {{.text = "10 to 20 minutes", .key = "length:"}, {.text = "station", .on = true}, {.text = "loud", .color = 0x00ff00}, {.text = "a much longer text than fits in one line of this panel"}};
+    memcpy(CH.v, v, sizeof v), CH.n = 4, CH.hit = CH.at = CH.menu = -1, CH.crosses = true;
+    im_start(u, f_chips, NULL);
+    return u;
+}
+CTEST_SUITE("chips") {
+    CTEST("they flow over lines, and a click says which") {
+        ui *u = chipped();
+        ui_rect r = ui_where(CH.w);
+        float row = u->th.row_height + 6;
+        CHECK(r.h >= 2 * row);
+        click(u, r.x + 20, r.y + 8);
+        CHECK_EQ_INT(CH.hit, 0);
+        click(u, r.x + 20, r.y + r.h - 8);
+        CHECK_EQ_INT(CH.hit, 3);
+        ui_mouse_move(u, r.x + 20, r.y + 8), ui_frame_now(u);
+        CHECK(CH.at == 0 && ui_cursor(u) == UI_HAND);
+        CHECK(ui_shot(u, TMP("chips.png"), 1000, 700, 1));
+        float cy = r.y + row + 8; /* the second line */
+        ui_mouse_move(u, r.x + 20, cy), ui_mouse_right(u, r.x + 20, cy);
+        CHECK(u->open && u->open->n == 1 && !strcmp(u->open->it[0].text, "Remove the station"));
+        CHECK(CH.at == 1);
+        ui_key(u, VK_DOWN, 0), ui_key(u, VK_RETURN, 0);
+        CHECK_EQ_INT(CH.menu, 1);
+        CH.n = 1, CH.hit = -1, ui_frame_now(u);
+        CHECK(ui_where(CH.w).h < row);
+        CH.n = 0, ui_frame_now(u);
+        ui_destroy(u);
+    }
+}
+
+/* ---- panels ---- */
+static struct { ui_rect to, room, area_room; bool move, open, pad, words, taken; float w, h; ui_w *canvas; } PN;
+FRAME(f_panels) {
+    UNUSED;
+    if (PN.move) im_move(u, PN.to), PN.move = false;
+    if (im_panel(u, "p", "Panel", 200, 150, 0, 0)) {
+        PN.room = im_room(u);
+        if (PN.words) im_button_text(u, "Lost");
+        im_label(u, IM_BELOW, IM_FILL, UI_text, "Text");
+        if (PN.taken) im_button_text(u, "Taken");
+        im_icon_button(u, IM_BELOW, "play", "Play");
+    }
+    if (im_area(u, "a", (ui_rect){600, 100, 300, 200})) {
+        if (PN.pad) im_pad(u, 0);
+        PN.area_room = im_room(u);
+        im_canvas(u, IM_BELOW, IM_FILL, IM_FILL, nothing, NULL, &KB.mouse);
+        PN.canvas = im_last(u);
+    }
+    if (im_dialog(u, "d", "Dialog", PN.w, PN.h, 0, 0, &PN.open)) im_label(u, IM_BELOW, IM_FILL, UI_text, "Text");
+}
+static ui *panels(void) {
+    ui *u = app();
+    memset(&PN, 0, sizeof PN);
+    PN.w = 200, PN.h = 100;
+    im_start(u, f_panels, NULL);
+    return u;
+}
+CTEST_SUITE("panels and dialogs") {
+    CTEST("im_move puts a panel somewhere once, and the user can move it on") {
+        ui *u = panels();
+        PN.to = (ui_rect){300, 200, 0, 0}, PN.move = true, ui_frame_now(u);
+        ui_rect r = im_panel_where(u, "p");
+        CHECK(r.x == 300 && r.y == 200 && r.w == 200 && r.h == 150);
+        PN.to = (ui_rect){300, 200, 260, 180}, PN.move = true, ui_frame_now(u), ui_frame_now(u);
+        r = im_panel_where(u, "p");
+        CHECK(r.x == 300 && r.w == 260 && r.h == 180);
+        pull(u, r.x + 60, r.y + 8, r.x + 160, r.y + 68), ui_frame_now(u);
+        CHECK(im_panel_where(u, "p").x > 350);
+        ui_destroy(u);
+    }
+    CTEST("the room in a panel, and a canvas that fills all of it") {
+        ui *u = panels();
+        CHECK(PN.room.x == 12 && PN.room.w == 176 && PN.room.h == 150 - u->th.title_height - 24);
+        CHECK(ui_where(PN.canvas).w == PN.area_room.w && ui_where(PN.canvas).h == PN.area_room.h);
+        PN.pad = true, ui_frame_now(u);
+        ui_rect c = ui_where(PN.canvas);
+        CHECK(c.x == 600 && c.y == 100 && c.w == 300 && c.h == 200);
+        ui_destroy(u);
+    }
+    CTEST("a dialog takes a new size when it opens again") {
+        ui *u = panels();
+        PN.open = true, ui_frame_now(u);
+        CHECK(im_panel_where(u, "d").w == 200);
+        PN.w = 320, PN.h = 140, ui_frame_now(u);
+        CHECK(im_panel_where(u, "d").w == 200); /* not while it is open */
+        PN.open = false, ui_frame_now(u), PN.open = true, ui_frame_now(u);
+        CHECK(im_panel_where(u, "d").w == 320 && im_panel_where(u, "d").h == 140);
+        ui_destroy(u);
+    }
+    CTEST("a button text that no button took is noticed") {
+        ui *u = panels();
+        PN.taken = true, ui_frame_now(u);
+        CHECK_EQ_INT(u->im.lost, 0);
+        PN.words = true, ui_frame_now(u);
+        CHECK(u->im.lost > 0);
+        ui_destroy(u);
+    }
+    CTEST("im_find finds what shows, by its text, icon or hover text") {
+        ui *u = panels();
+        CHECK(im_find(u, "p", NULL, "play") != NULL && im_find(u, "p", NULL, "play") == with_icon(u, "p", "play"));
+        CHECK(im_find(u, "p", NULL, "Text") != NULL && !im_find(u, "p", NULL, "Nobody") && !im_find(u, "x", NULL, "play"));
+        CHECK(!im_find(u, "d", NULL, "Text"));
+        ui_destroy(u);
+        u = keyboard(false);
+        CHECK(im_find(u, "p", KB.text, NULL) == KB.box && im_find(u, "p", &KB.n, NULL) == KB.num && !im_find(u, "p", &KB.m, NULL));
+        ui_destroy(u);
+    }
+}
+
+/* ---- asking ---- */
+static struct { bool ask, save, files; int yes, n; char got[3][64]; } AK;
+FRAME(f_asks) {
+    UNUSED;
+    if (AK.ask) im_confirm_final(u, "wipe", "Delete it for good?", "trash", "Delete"), AK.ask = false;
+    AK.yes += im_confirmed(u, "wipe");
+    if (AK.save) im_pick_save(u, "save", "Save", "List.csv", "Tables|*.csv"), AK.save = false;
+    if (AK.files) im_pick_files(u, "add", "Add", NULL, NULL), AK.files = false;
+    for (const char *p; (p = im_picked(u, "add"));) snprintf(AK.got[AK.n++ % 3], 64, "%s", p);
+    const char *to = im_picked(u, "save");
+    if (to) snprintf(AK.got[0], 64, "%s", to), AK.n++;
+}
+void ui_ask_start(const WCHAR *start, bool save, WCHAR **folder, WCHAR **name);
+CTEST_SUITE("asking for what matters, and for files") {
+    CTEST("im_confirm_final: Enter does not say yes, the button does") {
+        ui *u = app();
+        memset(&AK, 0, sizeof AK);
+        im_start(u, f_asks, NULL);
+        AK.ask = true, ui_frame_now(u);
+        ui_key(u, VK_RETURN, 0);
+        CHECK(AK.yes == 0 && im_is_open(u, "im.confirm"));
+        click_on(u, with_icon(u, "im.confirm", "trash")), ui_frame_now(u);
+        CHECK(AK.yes == 1 && !im_is_open(u, "im.confirm"));
+        ui_destroy(u);
+    }
+    CTEST("several files come one after the other, and a test can answer") {
+        static const char *const some[] = {"C:\\a.wav", "C:\\b.wav", "C:\\c.wav"};
+        ui *u = app();
+        memset(&AK, 0, sizeof AK);
+        im_start(u, f_asks, NULL);
+        CHECK(im_asking(u) == NULL);
+        AK.files = true, ui_frame_now(u);
+        CHECK(im_asking(u) && !strcmp(im_asking(u), "add"));
+        im_answer(u, some, 3);
+        CHECK(AK.n == 3 && !strcmp(AK.got[0], some[0]) && !strcmp(AK.got[2], some[2]) && !im_asking(u));
+        AK.save = true, ui_frame_now(u), im_answer(u, NULL, 0);
+        CHECK(AK.n == 3 && !im_asking(u));
+        AK.save = true, ui_frame_now(u), im_answer(u, some, 1);
+        CHECK(AK.n == 4);
+        ui_destroy(u);
+    }
+    CTEST("where to save: a folder, a name, or both") {
+        WCHAR *folder, *name;
+        ui_ask_start(L"List.csv", true, &folder, &name);
+        CHECK(!folder && name && !wcscmp(name, L"List.csv"));
+        free(folder), free(name);
+        ui_ask_start(L"C:/Windows/List.csv", true, &folder, &name);
+        CHECK(folder && !_wcsnicmp(folder, L"C:\\Windows", 10) && name && !wcscmp(name, L"List.csv"));
+        free(folder), free(name);
+        ui_ask_start(L"C:/Windows", true, &folder, &name);
+        CHECK(folder && !_wcsicmp(folder, L"C:\\Windows") && !name);
+        free(folder), free(name);
+        ui_ask_start(NULL, true, &folder, &name);
+        CHECK(!folder && !name);
+    }
+}
+
+/* ---- drawing ---- */
+static void draw_shapes(ui *u, ui_rect r, void *ud) {
+    const ui_point box[] = {{r.x, r.y}, {r.x + 40, r.y}, {r.x + 40, r.y + 40}, {r.x, r.y + 40}}, way[] = {{r.x + 60, r.y + 20}, {r.x + 140, r.y + 20}};
+    ++*(int *)ud;
+    ui_polygon(u, box, 4, 0x00ff00), ui_lines(u, way, 2, false, 6, 0x0000ff);
+    ui_ring(u, r.x + 170, r.y + 20, 12, 4, 0xff0000), ui_dashes(u, r.x, r.y + 60, r.x + 80, r.y + 60, 2, 4, 0xff00ff);
+    ui_polygon(u, box, 2, 0), ui_lines(u, way, 1, true, 6, 0), ui_dashes(u, r.x, r.y, r.x, r.y, 1, 4, 0); /* nothing to draw */
+    ui_dashes(u, r.x, r.y, r.x + 1, r.y, 1, 0, 0x00ff00);
+}
+static int drawn;
+FRAME(f_shapes) {
+    UNUSED;
+    if (im_area(u, "a", (ui_rect){0, 40, 300, 200})) im_pad(u, 0), im_custom(u, IM_BELOW, IM_FILL, IM_FILL, draw_shapes, &drawn, NULL);
+}
+CTEST_SUITE("drawing") {
+    CTEST("polygons, lines, rings and dashes") {
+        ui *u = app();
+        im_start(u, f_shapes, NULL);
+        uint32_t *px = shot(u, 1000, 700);
+        CHECK(px != NULL);
+#define PX(x, y) (px[(y) * 1000 + (x)] & 0xffffff)
+        if (px) {
+            CHECK(PX(20, 60) == 0x00ff00 && PX(100, 60) == 0x0000ff && PX(58, 60) == 0x0000ff); /* its round end */
+            CHECK(PX(158, 60) == 0xff0000 && PX(170, 60) != 0xff0000);
+            CHECK((PX(2, 100) == 0xff00ff || PX(2, 99) == 0xff00ff) && PX(6, 100) != 0xff00ff && PX(6, 99) != 0xff00ff);
+        }
+#undef PX
+        free(px);
+        ui_destroy(u);
+    }
+    CTEST("a frame without a file draws all the same") {
+        ui *u = app();
+        im_start(u, f_shapes, NULL);
+        drawn = 0;
+        CHECK(ui_shot(u, NULL, 1000, 700, 1) && drawn == 1 && ui_scale(u) > 0);
+        ui_destroy(u);
+    }
+}
+static struct { char name[100][40]; int n; } MI;
+FRAME(f_icons) {
+    UNUSED;
+    if (!im_panel(u, "p", "Icons", 420, 0, 0, 0)) return;
+    for (int i = 0; i < MI.n; i++) im_icon(u, i % 14 ? IM_RIGHT : IM_BELOW, 22, MI.name[i]);
+}
+CTEST_SUITE("many icons") {
+    CTEST("more than 64 different ones are all kept") {
+        CreateDirectoryA(TMP("many"), NULL);
+        for (int i = 0; i < 90; i++) {
+            char path[512];
+            snprintf(MI.name[i], sizeof *MI.name, "i%d", i);
+            snprintf(path, sizeof path, TMP("many") "/i%d.svg", i);
+            spit(path, "<svg viewBox=\"0 0 24 24\"><path d=\"M4 4H20V20H4Z\"/></svg>");
+        }
+        ui *u = ui_create(IMUI_FILES "/fonts", TMP("many"));
+        CHECK(u != NULL);
+        ui_resize(u, 1000, 700);
+        MI.n = 90;
+        im_start(u, f_icons, NULL);
+        CHECK(ui_shot(u, NULL, 1000, 700, 1));
+        CHECK(u->nicons >= 90);
+        ui_tick(u, 2), ui_tick(u, 2);
+        CHECK(ui_shot(u, NULL, 1000, 700, 1));
+        ui_destroy(u);
+    }
+}
+
+/* ---- Markdown tables and places ---- */
+static struct { const char *heading; int byte; bool found; } GO;
+FRAME(f_places) {
+    f_markdown(u, app);
+    if (GO.heading) GO.found = im_show_heading(u, GO.heading), GO.heading = NULL;
+    if (GO.byte) im_show_byte(u, (size_t)GO.byte), GO.byte = 0;
+}
+static const char *const sheet = "Before\n| Name | Size | Notes |\r\n|:--|--:|:-:|\r\n| **Rain** | 12 | A long text that has to go on in a second line, and maybe in a third one as well |\n"
+                                 "| a \\| b | `c\\|d` |\n| one | two | three | four |\n\nAfter | this\n\n| no | table |\n";
+CTEST_SUITE("Markdown: tables and places") {
+    CTEST("cells are cut, wrapped and copied with tabs between them") {
+        ui *u = marked(sheet, 420);
+        int blocks, from, to;
+        const WCHAR *t = ui_markdown_text(M.w, &blocks, NULL);
+        CHECK(!wcsncmp(t, L"Before\nName\tSize\tNotes\nRain\t12\tA long text", 40));
+        CHECK(wcsstr(t, L"\na | b\tc|d\none\ttwo\tthree\nAfter | this\n| no | table |\n") != NULL);
+        CHECK_EQ_INT(blocks, 14);
+        ui_rect name, size, rain, notes_at, last;
+        CHECK(ui_markdown_where(u, M.w, L"Name", &name) && ui_markdown_where(u, M.w, L"Size", &size) && ui_markdown_where(u, M.w, L"Rain", &rain));
+        CHECK(ui_markdown_where(u, M.w, L"A long", &notes_at) && ui_markdown_where(u, M.w, L"a | b", &last));
+        CHECK(name.y == size.y && name.x < size.x && rain.y > name.y && notes_at.y == rain.y && last.y > rain.y + 30);
+        ui_mouse_down(u, size.x + 6, size.y + 6, 2, 0), ui_mouse_up(u, size.x + 6, size.y + 6);
+        ui_markdown_selection(M.w, &from, &to);
+        CHECK(to - from == 4 && !wcsncmp(t + from, L"Size", 4));
+        ui_mouse_down(u, rain.x + 6, rain.y + 6, 2, 0), ui_mouse_up(u, rain.x + 6, rain.y + 6);
+        ui_markdown_selection(M.w, &from, &to);
+        CHECK(to - from == 4 && !wcsncmp(t + from, L"Rain", 4));
+        CHECK(ui_shot(u, TMP("md_table.png"), 1000, 700, 1));
+        ui_destroy(u);
+    }
+    CTEST("odd tables do no harm") {
+        static const char *const odd[] = {"|", "|\n|", "||\n|-|", "|-|\n|-|", "| a |\n| - |", "|a|b|\n|-|-|\n||||||\n|", "| a\n|--\n", "a | b\n--- | ---\nc | d", "|a|\n|:|\n", "|\\\n|-|\n|\\"};
+        for (int i = 0; i < 10; i++) {
+            ui *u = marked(odd[i], 200);
+            CHECK(ui_shot(u, NULL, 1000, 700, 1));
+            if (i == 7) CHECK(!wcscmp(ui_markdown_text(M.w, NULL, NULL), L"a\tb\nc\td\n"));
+            ui_destroy(u);
+        }
+        char wide[600] = "";
+        for (int i = 0; i < 2; i++) {
+            for (int c = 0; c < 40; c++) strcat(wide, i ? "|-" : "|a");
+            strcat(wide, "|\n");
+        }
+        ui *u = marked(wide, 200); /* too many columns: as it was written */
+        CHECK(ui_shot(u, NULL, 1000, 700, 1) && ui_markdown_text(M.w, NULL, NULL)[0] == '|');
+        ui_destroy(u);
+    }
+    CTEST("it scrolls to a heading and to a byte of the text") {
+        static char text[6000];
+        int n = 0;
+        for (int i = 0; i < 40; i++) n += sprintf(text + n, "## Part %d: \xe9\x9b\xa8\n\nSome text about number %d here.\n\n", i, i);
+        ui *u = app();
+        memset(&M, 0, sizeof M), memset(&GO, 0, sizeof GO);
+        M.text = text, M.h = 200;
+        im_start(u, f_places, NULL);
+        ui_rect r, w = ui_where(M.w);
+        GO.heading = "part 20: \xe9\x9b\xa8", ui_frame_now(u), ui_shot(u, NULL, 1000, 700, 1);
+        CHECK(GO.found && ui_markdown_where(u, M.w, L"Part 20", &r) && r.y >= w.y && r.y < w.y + 30);
+        GO.heading = "#part-7-\xe9\x9b\xa8", ui_frame_now(u);
+        CHECK(GO.found && ui_markdown_where(u, M.w, L"Part 7", &r) && r.y >= w.y && r.y < w.y + 30);
+        GO.heading = "Part 99", ui_frame_now(u);
+        CHECK(!GO.found);
+        GO.byte = (int)(strstr(text, "number 33") - text), ui_frame_now(u);
+        CHECK(ui_markdown_where(u, M.w, L"number 33", &r) && r.y >= w.y && r.y < w.y + 180);
+        double was = M.w->scroll;
+        GO.byte = (int)(strstr(text, "number 33") - text), ui_frame_now(u), ui_shot(u, NULL, 1000, 700, 1);
+        CHECK(M.w->scroll == was); /* it is in view already */
+        GO.byte = 1 << 30, ui_frame_now(u), ui_shot(u, NULL, 1000, 700, 1);
+        CHECK(M.w->scroll > was);
+        ui_destroy(u);
+    }
+}
+
+/* ---- the rest ---- */
+static struct { double x[4]; float y[4]; int at; ui_w *w; } DX;
+FRAME(f_days) {
+    UNUSED;
+    static const char *const names[] = {"first", "second", "third", "last"};
+    const im_series s = {"Weight", DX.y, 4, 0};
+    if (!im_panel(u, "p", "Days", 440, 0, 0, 0)) return;
+    DX.at = im_line_chart_x(u, IM_BELOW, IM_FILL, 160, &s, 1, DX.x, names), DX.w = im_last(u);
+}
+static void sum_cells(int row, int col, im_cell *c, void *ud) {
+    expense_cells(row, col, c, ud);
+    if (row == 1) c->fixed = true, c->color = 0x00ff00;
+}
+static int edits;
+FRAME(f_sums) {
+    UNUSED;
+    im_edit e;
+    if (!im_panel(u, "p", "Sums", 520, 0, 0, 0)) return;
+    edits += im_table(u, IM_BELOW, IM_FILL, 200, table_cols, 6, 3, sum_cells, NULL, 0, &X.at, &e);
+    X.w = im_last(u);
+}
+CTEST_SUITE("charts by date, cells that are only shown, terminals with news") {
+    CTEST("the place nearest to the mouse, by where it is") {
+        ui *u = app();
+        memcpy(DX.x, (double[]){0, 1, 2, 100}, sizeof DX.x), memcpy(DX.y, (float[]){1, 5, 3, 4}, sizeof DX.y);
+        im_start(u, f_days, NULL);
+        ui_rect r = ui_where(DX.w);
+        ui_mouse_move(u, r.x + r.w * 0.45f, r.y + 60), ui_frame_now(u);
+        CHECK_EQ_INT(DX.at, 2);
+        ui_mouse_move(u, r.x + r.w * 0.8f, r.y + 60), ui_frame_now(u);
+        CHECK_EQ_INT(DX.at, 3);
+        CHECK(ui_shot(u, TMP("days.png"), 1000, 700, 1));
+        DX.x[3] = 0, DX.x[2] = 0, DX.x[1] = 0, ui_frame_now(u);
+        CHECK(ui_shot(u, NULL, 1000, 700, 1));
+        ui_destroy(u);
+    }
+    CTEST("a fixed cell is not changed, and has its color") {
+        ui *u = app();
+        ui_destroy(tabled(0)); /* its rows */
+        edits = 0;
+        im_start(u, f_sums, NULL);
+        click_cell(u, 1, 0, 2);
+        CHECK(!X.w->editing);
+        ui_type(u, L"x"), ui_key(u, VK_DELETE, 0), click_cell(u, 1, 4, 1);
+        CHECK(!X.w->editing && edits == 0);
+        uint32_t *px = shot(u, 1000, 700);
+        int green = 0;
+        for (int i = 0; px && i < 1000 * 700; i++) green += (px[i] & 0xffffff) == 0x00ff00;
+        free(px);
+        CHECK(green > 0 || X.at == 1); /* a marked row has the theme's */
+        click_cell(u, 0, 0, 2);
+        CHECK(X.w->editing);
+        ui_destroy(u);
+    }
+    CTEST("a terminal has news once after each output") {
+        ui *u = app();
+        im_term *t = ui_term_open(u, 40, 5);
+        im_term_news(t);
+        CHECK(!im_term_news(t));
+        ui_term_feed(t, "hello");
+        CHECK(im_term_news(t) && !im_term_news(t));
+        im_term_stop(t);
         ui_destroy(u);
     }
 }

@@ -51,18 +51,6 @@ static void shown(const ui_w *w, int col, const im_cell *c, char *out, size_t ca
     default: snprintf(out, cap, "%s", c->text);
     }
 }
-static bool number_of(const char *s, const char *unit, double *v) { /* "$1,234.50", " 12 ", "-3" */
-    char b[64];
-    size_t n = 0, skip = unit ? strlen(unit) : 0;
-    for (; *s; s++) {
-        if (skip && !strncmp(s, unit, skip)) s += skip - 1;
-        else if (*s != ' ' && *s != ',' && n < sizeof b - 1) b[n++] = *s;
-    }
-    b[n] = 0;
-    char *end = b;
-    *v = strtod(b, &end);
-    return n && !*end && isfinite(*v);
-}
 
 /* ---- where ---- */
 static ui_rect cell_rect(const ui_w *w, int row, int col) {
@@ -81,7 +69,6 @@ static void cell(ui *u, ui_w *w, ui_rect c, int row, int col, int state) {
     const table *t = of(w);
     const im_col *k = column(w, col);
     bool here = row == (int)w->val && col == t->col && u->focus == w, add = row >= t->rows;
-    ui_rgb ink = C(u, state & UI_SELECTED ? UI_select_text : k->fixed ? UI_text_dim : UI_text);
     im_cell v;
     char s[256];
     if (w->editing && row == t->row && col == t->col) {
@@ -89,12 +76,13 @@ static void cell(ui *u, ui_w *w, ui_rect c, int row, int col, int state) {
         return;
     }
     value(w, row, col, &v);
+    ui_rgb ink = state & UI_SELECTED ? C(u, UI_select_text) : v.color ? v.color : C(u, k->fixed || v.fixed ? UI_text_dim : UI_text);
     if (add) {
         if (col == 0) ui_text(u, (ui_rect){c.x + 6, c.y, c.w - 12, c.h}, "+", C(u, UI_text_dim), UI_LEFT);
     } else if (k->type == IM_COL_CHECK) {
         ui_tick_box(u, (ui_rect){floorf(c.x + (c.w - 14) / 2), floorf(c.y + (c.h - 14) / 2), 14, 14}, v.number != 0);
     } else {
-        bool right = k->type == IM_COL_NUMBER || k->type == IM_COL_MONEY, arrow = k->type == IM_COL_CHOICE && here && !k->fixed;
+        bool right = k->type == IM_COL_NUMBER || k->type == IM_COL_MONEY, arrow = k->type == IM_COL_CHOICE && here && !k->fixed && !v.fixed;
         shown(w, col, &v, s, sizeof s);
         ui_text(u, (ui_rect){c.x + 6, c.y, c.w - 12 - (arrow ? 10 : 0), c.h}, s, ink, right ? UI_RIGHT : UI_LEFT);
         if (arrow) ui_arrow(u, (ui_rect){c.x + c.w - 14, c.y, 10, c.h}, A_DOWN, ink);
@@ -143,7 +131,7 @@ static bool typed_value(ui_w *w, im_cell *c) { /* what is in the cell being type
     *c = was;
     ui_get_text(w, s, sizeof s);
     if (k->type == IM_COL_TEXT) return snprintf(c->text, sizeof c->text, "%s", s), strcmp(s, was.text) || (t->row >= t->rows && s[0]);
-    return number_of(s, k->unit, &c->number) && (c->number != was.number || t->row >= t->rows);
+    return ui_number_of(s, k->unit, &c->number) && (c->number != was.number || t->row >= t->rows);
 }
 static void finish(ui *u, ui_w *w, bool keep) { /* typing ends */
     im_cell c;
@@ -160,6 +148,7 @@ static void open(ui *u, ui_w *w, const char *with) { /* the selected cell: type 
     if (k->fixed || !w->rows) return;
     t->row = (int)w->val;
     value(w, t->row, t->col, &c);
+    if (c.fixed) return;
     ui_list_show(w, t->row, 0), w->scroll = w->scroll_to;
     if (k->type == IM_COL_CHECK) {
         c.number = c.number == 0;
@@ -259,7 +248,7 @@ static bool key(ui *u, ui_w *w, int vk, int mods) {
     if (vk == VK_DELETE && types(column(w, t->col)->type) && !column(w, t->col)->fixed && (int)w->val < t->rows) {
         im_cell c;
         value(w, (int)w->val, t->col, &c);
-        if (!c.text[0] && c.number == 0) return true;
+        if (c.fixed || (!c.text[0] && c.number == 0)) return true;
         c.text[0] = 0, c.number = 0;
         return tell(u, w, (int)w->val, t->col, &c), true;
     }

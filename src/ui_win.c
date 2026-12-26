@@ -512,10 +512,11 @@ static int moving(const ui *u) {
 int ui_run(ui *u) {
     if (!open_window(u)) return 1;
     ime_follow(u);
+    bool hidden = ui_shell_hidden(u); /* the first frame said so: not even for a moment */
     follow_app(u);
     if (u->start_max && u->full_now) u->before.showCmd = SW_SHOWMAXIMIZED; /* for when fullscreen ends */
-    ShowWindow(u->hwnd, u->start_max && !u->full_now ? SW_SHOWMAXIMIZED : SW_SHOWDEFAULT);
-    u->start_max = false;
+    if (!hidden) ShowWindow(u->hwnd, u->start_max && !u->full_now ? SW_SHOWMAXIMIZED : SW_SHOWDEFAULT);
+    if (!hidden || u->full_now) u->start_max = false; /* else for when it is shown */
     tick_now(u);
     MSG m = {0};
     while (m.message != WM_QUIT) {
@@ -597,7 +598,7 @@ bool ui_shot(ui *u, const char *path, int W, int H, float scale) {
     IWICBitmapFrameEncode *fr = NULL;
     ID2D1RenderTarget *rt = NULL;
     WCHAR wp[PATH_CAP] = {0};
-    ui_wide(path, wp, PATH_CAP);
+    if (path) ui_wide(path, wp, PATH_CAP);
     D2D1_RENDER_TARGET_PROPERTIES p = target_props();
     float old = u->scale;
     bool ok = false;
@@ -610,7 +611,8 @@ bool ui_shot(ui *u, const char *path, int W, int H, float scale) {
         ui_frame_now(u);
         d2_BeginDraw(rt);
         ui_paint(u, rt);
-        ok = SUCCEEDED(d2_EndDraw(rt, NULL, NULL)) && SUCCEEDED(IWICImagingFactory_CreateStream(wf, &st)) &&
+        ok = SUCCEEDED(d2_EndDraw(rt, NULL, NULL));
+        if (path) ok = ok && SUCCEEDED(IWICImagingFactory_CreateStream(wf, &st)) &&
              SUCCEEDED(IWICStream_InitializeFromFilename(st, wp, GENERIC_WRITE)) &&
              SUCCEEDED(IWICImagingFactory_CreateEncoder(wf, &GUID_ContainerFormatPng, NULL, &en)) &&
              SUCCEEDED(IWICBitmapEncoder_Initialize(en, (IStream *)st, WICBitmapEncoderNoCache)) &&

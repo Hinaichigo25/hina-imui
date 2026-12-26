@@ -39,6 +39,8 @@ static void open_file(app *a, const char *path) { snprintf(a->search, sizeof a->
 static void add_tab(app *a) { a->tab = 0; }
 static void close_tab(app *a, int tab) { a->tab = tab ? tab - 1 : 0; }
 static void typed(app *a, const char *text) { snprintf(a->search, sizeof a->search, "%s", text); }
+static void drop_filter(app *a, int which) { a->tag = which; }
+static void write_costs(app *a, const char *path) { snprintf(a->path, sizeof a->path, "%s", path); }
 static void pressed(app *a, int key, int mods) { a->row = key + mods; }
 
 /* ---- buttons and choices ---- */
@@ -71,6 +73,11 @@ static void tabs(ui *u, app *a) {
 static void tags(ui *u, app *a) {
     static const char *const names[] = {"bell", "metal", "station", "short", "loud", "voice"};
     im_tags(u, IM_BELOW, IM_FILL, names, 6, &a->tag);
+}
+static void chips(ui *u, app *a) {
+    static const im_chip found[] = {{.text = "10 to 20 min", .key = "length:"}, {.text = "station", .key = "tag:", .on = true}, {.text = "loud", .color = 0xff5a5a}};
+    int clicked = im_chips(u, IM_BELOW, IM_FILL, found, 3, true);
+    if (clicked >= 0) drop_filter(a, clicked);
 }
 static void rating(ui *u, app *a) {
     im_rating(u, IM_BELOW, &a->stars);
@@ -407,6 +414,46 @@ static void table(ui *u, app *a) {
         else a->costs[e.row].paid = e.cell.number != 0;
     }
 }
+static void markdown_table(ui *u, app *a) {
+    static const char *const text = "| Take | Length | Notes |\n| --- | ---: | --- |\n| Rain 3 | 4:10 | **Best one**, but a car goes by |\n| Rain 4 | 0:52 | Too short |\n";
+    im_markdown(u, IM_BELOW, IM_FILL, 150, text);
+    (void)a;
+}
+static void day_chart(ui *u, app *a) {
+    static const float weight[] = {71.5f, 71.2f, 70.1f, 70.4f, 69.6f};
+    static const double day[] = {1, 3, 14, 17, 30};
+    static const char *const names[] = {"Dec 1", "Dec 3", "Dec 14", "Dec 17", "Dec 30"};
+    const im_series series = {"Weight", weight, 5, 0};
+    im_line_chart_x(u, IM_BELOW, IM_FILL, 130, &series, 1, day, names);
+    (void)a;
+}
+static void search_keys(ui *u, app *a) {
+    im_textbox(u, IM_BELOW, IM_FILL, a->search, sizeof a->search, "Name");
+    im_free_arrows(u);
+    if (im_key(u, UI_KEY_DOWN, UI_REPEAT)) a->row++;
+    if (im_key(u, UI_KEY_UP, UI_REPEAT)) a->row--;
+}
+static void save_as(ui *u, app *a) {
+    if (im_icon_button(u, IM_BELOW, "save", "Save as")) im_pick_save(u, "save", "Save the list", "Costs.csv", "Tables|*.csv|All files|*.*");
+    const char *to = im_picked(u, "save");
+    if (to) write_costs(a, to);
+}
+static void add_files(ui *u, app *a) {
+    if (im_icon_button(u, IM_BELOW, "open", "Add files")) im_pick_files(u, "add", "Add sounds", NULL, "Sounds|*.wav;*.mp3");
+    for (const char *file; (file = im_picked(u, "add"));) open_file(a, file);
+}
+static void draw_marker(ui *u, ui_rect r, void *data) {
+    const ui_point drop[] = {{r.x + 20, r.y + 34}, {r.x + 10, r.y + 14}, {r.x + 20, r.y + 6}, {r.x + 30, r.y + 14}};
+    const ui_point way[] = {{r.x + 20, r.y + 40}, {r.x + 70, r.y + 12}, {r.x + 110, r.y + 36}, {r.x + 170, r.y + 18}};
+    (void)data;
+    ui_polygon(u, drop, 4, ui_rgb_of(u, UI_red));
+    ui_lines(u, way, 4, false, 3, ui_rgb_of(u, UI_good));
+    ui_ring(u, r.x + 170, r.y + 18, 9, 2, ui_rgb_of(u, UI_text_key));
+    ui_dashes(u, r.x, r.y + 46, r.x + r.w, r.y + 46, 1, 4, ui_rgb_of(u, UI_text_dim));
+}
+static void shapes(ui *u, app *a) {
+    im_custom(u, IM_BELOW, IM_FILL, 50, draw_marker, a, NULL);
+}
 static void line_chart(ui *u, app *a) {
     (void)a;
     static const float worked[] = {120, 132, 128, 150, 161, 158, 170, 149, 166, 172, 180, 151};
@@ -532,6 +579,7 @@ static const struct example {
     {"dropdown", "Drop-down", dropdown, 0x61ce3c, press, 64},
     {"tabs", "Tabs", tabs, 0x61ce3c, NULL, 0},
     {"tags", "Tags", tags, 0x61ce3c, NULL, 0},
+    {"chips", "Chips", chips, 0x61ce3c, NULL, 0},
     {"rating", "Rating", rating, 0x61ce3c, NULL, 0},
     {"slider", "Slider", slider, 0xfbde2d, NULL, 0},
     {"range", "Range", range, 0xfbde2d, NULL, 0},
@@ -573,6 +621,9 @@ static const struct example {
     {"row_buttons", "Buttons in rows", row_buttons, 0xff5a5a, point_row, 0},
     {"table", "Table", table, 0xff5a5a, NULL, 0},
     {"line_chart", "Line chart", line_chart, 0xfbde2d, NULL, 0},
+    {"day_chart", "Uneven times", day_chart, 0xfbde2d, NULL, 0},
+    {"markdown_table", "Tables", markdown_table, 0x96cbfe, NULL, 0},
+    {"shapes", "Shapes", shapes, 0xff1493, NULL, 0},
     {"bar_chart", "Bar chart", bar_chart, 0xfbde2d, point, 0},
     {"confirm", "Asking first", confirm, 0x4c83ff, press, 110},
     {"scrolling", "Scrolling", scrolling, 0x4c83ff, scroll_some, 0},
@@ -597,7 +648,7 @@ int main(void) {
     char file[1024];
     paint_sunset();
     ui_week_start = 0;
-    (void)only_compiled, (void)one_copy;
+    (void)only_compiled, (void)one_copy, (void)search_keys, (void)save_as, (void)add_files;
     for (int i = 0; i < (int)(sizeof examples / sizeof *examples) * 2; i++) {
         shot s = {.e = &examples[i / 2], .a = {.loop = true, .autosave = true, .model = 1, .stars = 2, .tag = 2, .column = 1, .descending = true, .folder = 1,
                   .volume = 70, .shortest = 30, .longest = 180, .bass = 4, .results = 50, .hue = 200, .done = 0.6, .level = 0.7, .position = 0.4, .zoom = 4, .pan_x = 30}};

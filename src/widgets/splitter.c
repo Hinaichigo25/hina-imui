@@ -22,8 +22,13 @@ static bool key(ui *u, ui_w *w, int vk, int mods) {
     if (d) ui_w_bump(w, d * 2 * (double)u->th.grid);
     return d != 0;
 }
-static const ui_kind splitter = {.draw = draw, .press = press, .drag = drag, .key = key, .quiet = true};
+static const ui_kind splitter = {.draw = draw, .press = press, .drag = drag, .key = key, .quiet = true, .leaves = true};
 
+bool im_splitter_done(ui *u) {
+    ui_w *n = u->im.last;
+    if (!n || n->kind != &splitter || !n->hit || u->capture == n) return false;
+    return n->hit = 0, true;
+}
 bool im_splitter(ui *u, const char *id, ui_rect whole, bool stacked, float *first, ui_rect *a, ui_rect *b) {
     float all = stacked ? whole.h : whole.w, least = fminf(60, fmaxf(0, (all - THICK) / 2));
     bool now = false;
@@ -39,6 +44,7 @@ bool im_splitter(ui *u, const char *id, ui_rect whole, bool stacked, float *firs
         n->step = stacked, n->val2 = (double)(stacked ? whole.y : whole.x), n->cursor = stacked ? UI_SIZE_NS : UI_SIZE_WE;
         ui_sync(u, n, &v, (double)least, (double)fmaxf(least, all - THICK - least), now);
         *first = (float)n->val, p->split = *first;
+        if (now) n->hit = 1; /* moved, and im_splitter_done has not said so */
         if (stacked) bar.y = whole.y + *first;
         else bar.x = whole.x + *first;
         if (p->base.x != bar.x || p->base.y != bar.y) p->base = bar, u->dirty = true; /* this frame already */

@@ -1057,11 +1057,12 @@ CTEST_SUITE("choosing files") {
     CTEST("the path arrives once, and only for the id that asked") {
         memset(&PK, 0, sizeof PK);
         ui *u = start(f_pick, STATE(0));
-        ui_picked(u, "open", "C:\\a \xe9\x9f\xb3.png");
+        const char *const file = "C:\\a \xe9\x9f\xb3.png", *const folder = "D:\\";
+        ui_picked(u, "open", &file, 1);
         CHECK(PK.n == 1 && !PK.other && !strcmp(PK.got, "C:\\a \xe9\x9f\xb3.png"));
         ui_frame_now(u);
         CHECK_EQ_INT(PK.n, 1);
-        ui_picked(u, "dir", "D:\\"), ui_picked(u, "nobody", "x");
+        ui_picked(u, "dir", &folder, 1), ui_picked(u, "nobody", &file, 1);
         CHECK(PK.n == 1 && PK.other == 1);
         ui_destroy(u);
     }

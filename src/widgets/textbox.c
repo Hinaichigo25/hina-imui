@@ -488,6 +488,7 @@ static void sync(ui *u, ui_w *n, char *buf, size_t cap, const char *hint, bool n
 bool im_textbox(ui *u, im_pos pos, float w, char *buf, size_t cap, const char *hint) {
     bool now;
     ui_w *n = ui_w_get(u, &textbox, pos, w, ui_row(u) + 4, buf, hint, &now);
+    n->free_arrows = false;
     sync(u, n, buf, cap, hint, now);
     return now;
 }

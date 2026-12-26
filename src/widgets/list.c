@@ -12,16 +12,22 @@ ui_rect ui_list_body(const ui_w *w) {
     return (ui_rect){r.x + t->line, r.y + (head > 0 ? head : t->line), r.w - t->scrollbar - t->line, r.h - (head > 0 ? head : t->line) - t->line - w->foot};
 }
 /* im_row_buttons: small icons at the right end of the row the mouse is on */
-static ui_rect row_button(const ui_w *w, int row, int i) {
+#define BUTTON_GAP 2.0f
+static float button_size(float row_height) { return fminf(row_height, 22); }
+float im_row_buttons_width(ui *u, float row_height, int n) {
+    n = n < 8 ? n : 8;
+    return n > 0 ? (float)n * (button_size(row_height > 0 ? row_height : u->th.row_height) + BUTTON_GAP) + BUTTON_GAP : 0;
+}
+ui_rect im_row_button_where(const ui_w *w, int row, int i) {
     ui_rect b = ui_list_body(w);
-    float rh = ui_row_h(w), s = fminf(rh, 22);
-    return (ui_rect){b.x + b.w - (float)(w->nrow_icons - i) * (s + 2) - 2, b.y + (float)(row * (double)rh - w->scroll) + floorf((rh - s) / 2), s, s};
+    float rh = ui_row_h(w), s = button_size(rh);
+    return (ui_rect){b.x + b.w - (float)(w->nrow_icons - i) * (s + BUTTON_GAP) - BUTTON_GAP, b.y + (float)(row * (double)rh - w->scroll) + floorf((rh - s) / 2), s, s};
 }
 int ui_list_button_at(const ui_w *w, float x, float y, int *row) {
     int col;
     if (!w->nrow_icons || !ui_list_at(w, x, y, row, &col)) return -1;
     for (int i = 0; i < w->nrow_icons; i++)
-        if (ui_in(row_button(w, *row, i), x, y)) return i;
+        if (ui_in(im_row_button_where(w, *row, i), x, y)) return i;
     return -1;
 }
 ui_rect ui_list_col(const ui_w *w, int i) {
@@ -145,7 +151,7 @@ void ui_list_draw(ui *u, ui_w *w, const ui_look *l) {
             x += cw;
         }
         for (int i = 0; row == over && i < w->nrow_icons; i++) {
-            ui_rect k = row_button(w, row, i);
+            ui_rect k = im_row_button_where(w, row, i);
             bool at = ui_in(k, u->mx, u->my);
             ui_fill(u, (ui_rect){k.x - 1, q.y, k.w + 2, rh}, u->behind); /* over the text that runs under it */
             if (at) ui_fill(u, k, u->behind = C(u, UI_hover)), ui_frame(u, k, C(u, UI_edge));

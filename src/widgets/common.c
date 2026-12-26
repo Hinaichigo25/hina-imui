@@ -1,6 +1,8 @@
 /* common.c - what several widgets share. */
 #include "widget.h"
 #include <math.h>
+#include <stdlib.h>
+#include <string.h>
 
 void ui_w_changed(ui_w *w) {
     w->p->u->dirty = true;
@@ -37,6 +39,18 @@ bool ui_slide_key(ui *u, ui_w *w, int vk, int mods) {
     int d = vk == VK_UP || vk == VK_DOWN ? -ui_arrow_of(vk) : ui_arrow_of(vk); /* up is more */
     if (d) ui_w_bump(w, d * (w->hi - w->lo) / 100);
     return d != 0;
+}
+bool ui_number_of(const char *s, const char *unit, double *v) {
+    char b[64];
+    size_t n = 0, skip = unit ? strlen(unit) : 0;
+    for (; *s; s++) {
+        if (skip && !strncmp(s, unit, skip)) s += skip - 1;
+        else if (*s != ' ' && *s != ',' && n < sizeof b - 1) b[n++] = *s;
+    }
+    b[n] = 0;
+    char *end = b;
+    *v = strtod(b, &end);
+    return n && !*end && isfinite(*v);
 }
 const char *ui_text_tip(const ui *u, const ui_w *w) { (void)u; return w->text; }
 

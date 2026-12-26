@@ -66,6 +66,7 @@ struct ui_kind {
     int cursor;                                      /* mouse pointer, UI_IBEAM for example */
     bool types;                                      /* the keyboard types into it */
     bool quiet;                                      /* im_focus draws no frame around it */
+    bool leaves;                                     /* a click on it leaves the keyboard where it is */
     bool plain;                                      /* keeps nothing between frames, so any old one may become a new one */
     bool through;                                    /* the mouse does not notice it, unless it has an im_tip */
     /* for the few that need them */
@@ -137,6 +138,9 @@ struct ui_w {
     void *more;                /* what only its kind has; its `freed` frees it */
     bool flow;                 /* placed with IM_BELOW or IM_RIGHT */
     uintptr_t key;             /* what such a widget is recognized by, 0 for only its place */
+    const void *var;           /* what the app gave it, for im_find: never looked into */
+    bool no_focus, no_wheel;   /* im_no_focus, im_no_wheel */
+    bool free_arrows;          /* a text box: Up and Down are not for it */
     bool hidden, fresh;        /* not called in the last frame; made in this one */
     unsigned seen;             /* frame it was last called in */
     ui_w *next;
@@ -169,7 +173,7 @@ struct ui_panel {
 
 /* g: the shape. inner, outer: its outline, split into the part against other shapes and the part around the whole icon */
 typedef struct icon_shape { ID2D1PathGeometry *g, *inner, *outer; bool fill, stroke, fill_cur, stroke_cur; ui_rgb fc, sc; float sw; } icon_shape;
-typedef struct icon { char name[32]; icon_shape sh[24]; int n; float vb[4], line; } icon;
+typedef struct icon { char name[32]; icon_shape sh[24]; int n; float vb[4], line; FILETIME seen; } icon; /* seen: its file's time */
 #define PATH_CAP (MAX_PATH * 4) /* UTF-8 bytes */
 typedef struct kept_text kept_text; /* ui_draw.c */
 typedef struct watched { char path[PATH_CAP]; FILETIME t; } watched;
@@ -192,7 +196,7 @@ struct im {                    /* im.c */
     double due;                /* how much of it im_again_in asked for, 0 for nothing */
     int did, did_col, did_mods; /* to a list's row: UI_ROW_, in which column or -1, with which keys held */
     bool did_all;              /* Ctrl+A */
-    bool at, opened;           /* im_place was called for the next panel; the open panel is a dialog that just opened */
+    bool at, move, opened;     /* im_place or im_move was called for the next panel; the open panel is a dialog that just opened */
     ui_rect where;
     unsigned serial;
     bool busy;                 /* inside fn */
@@ -205,7 +209,10 @@ struct im {                    /* im.c */
     int stick;
     bool off;
     float gap;
-    const char *words;         /* im_button_text, for the next button */
+    const char *words;         /* im_button_text, for the next button, */
+    char words_are[64];        /* and its start, to say that none took it: */
+    int lost;                  /* how often that was */
+    float pad;                 /* im_pad: around the open panel's widgets */
     bool fit_w, fit_h;         /* the open panel takes its size from its contents */
     struct im_flow {           /* where the next widget of the open panel goes */
         bool any, exact, grow_x, grow_y, below_grow;
@@ -221,15 +228,17 @@ struct im {                    /* im.c */
     bool key_taken;            /* by an im_key */
     bool closes;               /* im_closing was called at some time: the app decides */
     bool keys, drops, follow;  /* the last pass called im_key, im_dropped, im_follow_mouse */
+    struct { int key, mods; } first[32]; /* those it asked for with UI_FIRST */
+    int nfirst;
     const char *const *paths;  /* EV_DROP: those not asked for yet */
     int npaths;
     struct { void (*fn)(void *data); void *data; } later[LATER_MAX];
     int nlater;
-    struct im_ask { char id[48], icon[32], yes[64], *text; bool open; unsigned answered; } confirm; /* im_confirm. answered: in which frame */
+    struct im_ask { char id[48], icon[32], yes[64], *text; bool open, final; unsigned answered; } confirm; /* im_confirm. answered: in which frame */
     struct ui_ask *ask;        /* a file or folder dialog to open after this frame */
     bool asking;               /* it is open */
-    const char *picked;        /* EV_PICK: the path, */
-    bool pick_taken;           /* and whether im_picked gave it already */
+    const char *const *picked; /* EV_PICK: the paths im_picked has not given yet */
+    int npicked;
     bool more;                 /* this pass took a job's result: run another so everything shows it */
     im_job *jobs;
     bool job_limit;            /* im_jobs_wait was called: */
@@ -318,6 +327,7 @@ struct ui {
     IDWriteTextFormat *fmt;
     IDWriteInlineObject *dots;
     IDWriteTypography *as_typed;
+    ID2D1StrokeStyle *round;   /* ui_lines */
     float fmt_px;
     kept_text *texts;               /* those drawn lately, see text_of */
     size_t text_bytes;
@@ -331,8 +341,8 @@ struct ui {
     struct ui_shell *shell;    /* the tray icon and what goes with it, see ui_shell.c. NULL until asked for */
     struct kept_file *files;   /* pictures from files, see ui_pic.c */
     unsigned file_clock;
-    icon *icons[64];
-    int nicons;
+    icon **icons;
+    int nicons, cap_icons;
 
     HWND hwnd;
     ID2D1HwndRenderTarget *hrt;
@@ -361,6 +371,7 @@ void ui_terms_free(ui *u);
 void ui_shell_free(ui *u);
 void ui_shell_follow(ui *u);
 void ui_shell_close(ui *u);
+bool ui_shell_hidden(const ui *u);           /* im_window_show(u, false) was called and not done yet */
 bool ui_shell_proc(ui *u, HWND h, UINT m, WPARAM wp, LPARAM lp, LRESULT *out);
 HMENU ui_tray_menu(ui *u);
 void ui_tray_pick(ui *u, int id);
@@ -380,10 +391,12 @@ bool ui_to_clipboard(ui *u, const WCHAR *s, size_t n);
 WCHAR *ui_from_clipboard(ui *u);            /* its text, or NULL. Caller frees */
 void ui_ask_run(ui *u);                      /* opens the dialog the frame asked for, and waits for it */
 void ui_ask_free(ui *u);
+void ui_ask_start(const WCHAR *start, bool save, WCHAR **folder, WCHAR **name);
 int ui_kinds(WCHAR *s, WCHAR **out, int max); /* "Pictures|*.png|All|*.*" cut apart where it is: out gets name, spec, name, spec. How many pairs */
-void ui_picked(ui *u, const char *id, const char *path); /* the user chose this */
+void ui_picked(ui *u, const char *id, const char *const *paths, int n); /* the user chose these */
 /* im.c */
 ui *im_ready(const char *title, float w, float h, void (*frame)(ui *u, void *app), void *app); /* im_run up to the window */
+bool ui_first(const ui *u, int vk, int mods); /* an im_key wants it before a terminal gets it */
 bool ui_shortcut(ui *u, int vk, int mods);   /* offers a key to the app's im_key calls. True: taken */
 void ui_mouse_event(ui_w *w, int what, float x, float y);
 void ui_later_run(ui *u);
@@ -405,6 +418,7 @@ ui_panel *ui_panel_add(ui *u, const char *id, const char *title, float w, float 
 float ui_title_h(const ui_panel *p);
 void ui_place_loose(ui *u);
 void ui_panel_show(ui_panel *p, bool show);
+void ui_panel_put(ui_panel *p, ui_rect r);   /* as if the user had dragged it there */
 ui_panel *ui_modal(const ui *u);             /* the open dialog that keeps input from everything else, or NULL */
 void ui_drop_open(ui *u, ui_w *w);           /* a drop-down's list */
 void ui_release(ui *u);                      /* ends whatever the mouse and menus are in the middle of */

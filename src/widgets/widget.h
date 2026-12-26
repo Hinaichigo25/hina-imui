@@ -37,6 +37,7 @@ int ui_arrow_of(int vk);                 /* 1 for right and down, -1 for left an
 bool ui_click_key(ui *u, ui_w *w, int vk, int mods); /* Space and Enter click it */
 bool ui_step_key(ui *u, ui_w *w, int vk, int mods);  /* arrows go to the next or previous one */
 bool ui_slide_key(ui *u, ui_w *w, int vk, int mods); /* arrows move it by a hundredth */
+bool ui_number_of(const char *s, const char *unit, double *v); /* "$1,234.50", " 12 ", "-3" */
 const char *ui_text_tip(const ui *u, const ui_w *w); /* its text is its hover text */
 
 /* ---- looks that several share, menus too (common.c) ---- */
